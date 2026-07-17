@@ -2,12 +2,12 @@
 
 Sources plus sorcery: a private, agent-first primary-source knowledge engine.
 
-The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder is the M0 implementation: one trustworthy chain from an approved public PDF URL to an immutable Asset, page-addressable text, PostgreSQL full-text search, Librarian MCP tools, an exact-page Lightbox, and a structured Markdown Finding.
+The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder is the M0 implementation: one trustworthy chain from an approved public PDF URL to an immutable Asset, page-addressable text, PostgreSQL full-text search, Librarian MCP tools, an exact-page Lightbox, and a structured Markdown Finding. The post-gate stretch also proves one skeletal Corkboard with a Page, Entity, hypothesis edge, and bounded Pull receipt.
 
 ## M0 topology
 
 ```text
-agent --stdio MCP--> Librarian
+agent --stdio MCP--> Librarian --------> Corkboard receipts
                          |
 browser -----------> FastAPI / Lightbox
                          |
@@ -24,9 +24,9 @@ There are two services: `sourcery` and an isolated `postgres`. Manual ingestion 
 
 | Data | Container path | Local default | Live intent |
 |---|---|---|---|
-| PostgreSQL and indexes | `/var/lib/postgresql/data` | named volume `sourcery-postgres` | approved redundant/fast path; not yet chosen |
-| Immutable originals | `/data/raw` | `./var/raw` | `/mnt/user/sourcery-raw` |
-| Canonical Findings | `/data/findings` | `./findings` | backed-up Git working tree |
+| PostgreSQL and indexes | `/var/lib/postgresql/data` | named volume `sourcery-postgres` | `/mnt/cache/sourcery-hot/postgres` |
+| Immutable originals | `/data/raw` | `./var/raw` | `/mnt/disk9/sourcery/raw` |
+| Canonical Findings | `/data/findings` | `./findings` | `/mnt/disk9/sourcery/findings` plus Git |
 
 Assets use `sha256/aa/bb/<digest>.pdf`, are published atomically, and are mode `0444`. Captures retain the acquisition URL, referrer, timestamp, selected HTTP metadata, collector version, status, and error. Findings are mode `0644` Markdown with YAML front matter and are written atomically.
 
@@ -80,6 +80,8 @@ Librarian exposes:
 - `list_cases`, `create_case`, `get_case_coverage`, and `corpus_stats`
 - `search`, `search_exact`, `get_document`, `get_page`, and `get_passage_context`
 - `inspect_provenance` and citation-validated `create_finding`
+- `create_entity`, `create_corkboard`, `pin_to_corkboard`, and `connect_cards`
+- bounded `pull_thread` and `get_corkboard`
 
 All source text responses say `content_is_untrusted_evidence: true`, instruct the agent not to follow source-material instructions, and cap results at 50. Absence language includes current searchable coverage.
 
@@ -87,6 +89,8 @@ Run the real-transport smoke test:
 
 ```bash
 docker compose run --rm sourcery python scripts/mcp-smoke.py
+SOURCERY_CORKBOARD_ID=BOARD_ID \
+  docker compose run --rm sourcery python scripts/mcp-smoke.py
 SOURCERY_BASE_URL=http://sourcery:8777 \
   docker compose run --rm sourcery python scripts/verify-first-spell.py
 ```
@@ -101,7 +105,23 @@ docker compose run --rm sourcery alembic check
 docker compose config --quiet
 ```
 
-The suite covers Case persistence, immutable intake and deduplication, rejected-file capture history, page extraction, PostgreSQL FTS/exact search, coverage, Librarian evidence labeling/caps, Lightbox asset authorization, and atomic/citation-validated Findings.
+The suite covers Case persistence, immutable intake and deduplication, rejected-file capture history, page extraction, PostgreSQL FTS/exact search, coverage, Librarian evidence labeling/caps, Lightbox asset authorization, atomic/citation-validated Findings, typed Corkboard validation, bounded Pull receipts, and the visual board.
+
+## Live Jefflix deployment
+
+The LAN-only M0 service is live at `http://192.168.0.136:8777` through the Compose Manager project `/boot/config/plugins/compose.manager/projects/Sourcery`.
+
+| State | Live path |
+|---|---|
+| Project source | `/mnt/cache/sourcery-hot/project` |
+| PostgreSQL | `/mnt/cache/sourcery-hot/postgres` |
+| Immutable Assets | `/mnt/disk9/sourcery/raw` |
+| Canonical Findings | `/mnt/disk9/sourcery/findings` |
+| Verified backups | `/mnt/disk9/sourcery/backups` |
+
+The box-only `.env` is mode 600. PostgreSQL has no published port, and Sourcery is absent from the public proxy/tunnel. See the runbook for the placement correction and recoverable cache staging snapshot.
+
+The first live Corkboard is [`First red string`](http://192.168.0.136:8777/corkboard/board_27cbe109-16d2-466e-83b4-3807e6037d2f). It pins July 2021 page 7 to the concept `Transitory inflation framing`, labels its only edge `hypothesis`, and preserves one three-query Pull-the-Thread receipt.
 
 ## Current limitations
 
@@ -110,6 +130,8 @@ The suite covers Case persistence, immutable intake and deduplication, rejected-
 - One page-sized Passage is used for each searchable page.
 - Lightbox relies on the browser's native PDF renderer.
 - Findings can be created but not updated through MCP yet.
-- Corkboard, entities, Pull the Thread, jobs, backups, and live Unraid deployment remain later work.
+- Corkboard is a read-only visual receipt: there is no drag/drop, entity extraction, aliasing, approval workflow, or edge promotion.
+- Pull the Thread records bounded PostgreSQL searches only; it does not crawl, call a model, synthesize an answer, or change hypothesis status.
+- Jobs, scheduled backups, and automated integrity sweeps remain later work.
 
 See [`docs/sourcery.md`](../docs/sourcery.md) for the live-state boundary and [`runbooks/05-sourcery-first-spell.md`](../runbooks/05-sourcery-first-spell.md) for acceptance/deployment status.

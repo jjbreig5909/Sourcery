@@ -3,6 +3,7 @@ from datetime import date, datetime, timezone
 from sqlalchemy import (
     JSON,
     BigInteger,
+    CheckConstraint,
     Computed,
     Date,
     DateTime,
@@ -164,3 +165,74 @@ class Finding(Base):
             persisted=True,
         ),
     )
+
+
+class Entity(Base):
+    __tablename__ = "entities"
+    __table_args__ = (UniqueConstraint("case_id", "normalized_name", "entity_type"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(300), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class Corkboard(Base):
+    __tablename__ = "corkboards"
+    __table_args__ = (UniqueConstraint("case_id", "name"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(300), nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class CorkboardCard(Base):
+    __tablename__ = "corkboard_cards"
+    __table_args__ = (
+        CheckConstraint(
+            "(page_id IS NOT NULL AND entity_id IS NULL) OR (page_id IS NULL AND entity_id IS NOT NULL)",
+            name="ck_corkboard_cards_exactly_one_target",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    corkboard_id: Mapped[str] = mapped_column(ForeignKey("corkboards.id", ondelete="CASCADE"), index=True)
+    card_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    page_id: Mapped[str | None] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
+    entity_id: Mapped[str | None] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"), index=True)
+    note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    x: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    y: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class CorkboardEdge(Base):
+    __tablename__ = "corkboard_edges"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    corkboard_id: Mapped[str] = mapped_column(ForeignKey("corkboards.id", ondelete="CASCADE"), index=True)
+    source_card_id: Mapped[str] = mapped_column(ForeignKey("corkboard_cards.id", ondelete="CASCADE"))
+    target_card_id: Mapped[str] = mapped_column(ForeignKey("corkboard_cards.id", ondelete="CASCADE"))
+    relationship: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(40), default="hypothesis", nullable=False)
+    style: Mapped[str] = mapped_column(String(40), default="red_string", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ThreadPull(Base):
+    __tablename__ = "thread_pulls"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    corkboard_id: Mapped[str] = mapped_column(ForeignKey("corkboards.id", ondelete="CASCADE"), index=True)
+    edge_id: Mapped[str] = mapped_column(ForeignKey("corkboard_edges.id", ondelete="CASCADE"), index=True)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    queries: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    result_limit: Mapped[int] = mapped_column(Integer, nullable=False)
+    results: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    result_page_ids: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    status: Mapped[str] = mapped_column(String(40), default="completed", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

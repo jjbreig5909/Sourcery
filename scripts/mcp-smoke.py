@@ -18,6 +18,12 @@ REQUIRED_TOOLS = {
     "inspect_provenance",
     "corpus_stats",
     "create_finding",
+    "create_entity",
+    "create_corkboard",
+    "pin_to_corkboard",
+    "connect_cards",
+    "pull_thread",
+    "get_corkboard",
 }
 
 
@@ -52,10 +58,31 @@ async def smoke():
             )
             if coverage.isError or search.isError:
                 raise RuntimeError("A Librarian MCP tool returned an error")
+            board_result = None
+            corkboard_id = os.environ.get("SOURCERY_CORKBOARD_ID")
+            if corkboard_id:
+                board = await session.call_tool("get_corkboard", {"corkboard_id": corkboard_id})
+                if board.isError:
+                    raise RuntimeError("Librarian could not retrieve the requested Corkboard")
+                board_payload = json.loads(board.content[0].text)["corkboard"]
+                if board_payload["id"] != corkboard_id:
+                    raise RuntimeError("Librarian returned the wrong Corkboard")
+                if not board_payload["edges"] or any(edge["status"] != "hypothesis" for edge in board_payload["edges"]):
+                    raise RuntimeError("Corkboard red strings are not explicitly hypothetical")
+                if not board_payload["pulls"]:
+                    raise RuntimeError("Corkboard has no Pull-the-Thread receipt")
+                board_result = {
+                    "id": board_payload["id"],
+                    "cards": len(board_payload["cards"]),
+                    "hypothesis_edges": len(board_payload["edges"]),
+                    "pull_receipts": len(board_payload["pulls"]),
+                }
             print(json.dumps({
-                "tools": sorted(names),
-                "coverage_result": [item.model_dump() for item in coverage.content],
-                "search_result": [item.model_dump() for item in search.content],
+                "tool_count": len(names),
+                "required_tools_present": sorted(REQUIRED_TOOLS),
+                "coverage_ok": bool(coverage.content),
+                "search_ok": bool(search.content),
+                "corkboard_result": board_result,
             }, indent=2))
 
 

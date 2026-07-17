@@ -9,6 +9,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
 from sourcery.config import get_settings
+from sourcery.corkboard import CorkboardService
 from sourcery.database import Database
 from sourcery.repository import Repository
 
@@ -30,7 +31,7 @@ def _highlight(text: str, query: str | None) -> Markup:
     return Markup("".join(parts))
 
 
-def create_app(repository, *, raw_dir):
+def create_app(repository, *, raw_dir, corkboard_service=None):
     application = FastAPI(title="Sourcery", version="0.1.0")
     raw_root = Path(raw_dir).resolve()
     templates = Jinja2Templates(directory=PACKAGE_DIR / "templates")
@@ -63,11 +64,27 @@ def create_app(repository, *, raw_dir):
             context={"page": page, "highlighted_text": _highlight(page["text"], q), "query": q or ""},
         )
 
+    @application.get("/corkboard/{corkboard_id}")
+    def corkboard(request: Request, corkboard_id: str):
+        if corkboard_service is None:
+            raise HTTPException(status_code=404, detail="Corkboard not found")
+        board = corkboard_service.get_corkboard(corkboard_id)
+        if board is None:
+            raise HTTPException(status_code=404, detail="Corkboard not found")
+        return templates.TemplateResponse(
+            request=request,
+            name="corkboard.html",
+            context={"board": board},
+        )
+
     return application
 
 
 _settings = get_settings()
+_database = Database(_settings.database_url)
+_repository = Repository(_database, base_url=_settings.base_url)
 app = create_app(
-    Repository(Database(_settings.database_url), base_url=_settings.base_url),
+    _repository,
     raw_dir=_settings.raw_dir,
+    corkboard_service=CorkboardService(_database, _repository),
 )

@@ -10,9 +10,15 @@ def _evidence(payload_name, payload):
 
 
 class Librarian:
-    def __init__(self, repository, finding_service=None):
+    def __init__(self, repository, finding_service=None, corkboard_service=None):
         self.repository = repository
         self.finding_service = finding_service
+        self.corkboard_service = corkboard_service
+
+    def _corkboard(self):
+        if self.corkboard_service is None:
+            raise RuntimeError("Corkboard operations are not configured")
+        return self.corkboard_service
 
     def list_cases(self, limit=50):
         return {"cases": self.repository.list_cases(limit=min(max(limit, 1), 50))}
@@ -67,3 +73,47 @@ class Librarian:
         if self.finding_service is None:
             raise RuntimeError("Finding writes are not configured")
         return {"finding": self.finding_service.create_finding(**finding)}
+
+    def create_entity(self, *, case_id, name, entity_type):
+        return {"entity": self._corkboard().create_entity(
+            case_id=case_id,
+            name=name,
+            entity_type=entity_type,
+        )}
+
+    def create_corkboard(self, *, case_id, name, purpose):
+        return {"corkboard": self._corkboard().create_corkboard(
+            case_id=case_id,
+            name=name,
+            purpose=purpose,
+        )}
+
+    def pin_to_corkboard(self, *, corkboard_id, page_id=None, entity_id=None, note="", x=0, y=0):
+        return {"card": self._corkboard().pin_card(
+            corkboard_id=corkboard_id,
+            page_id=page_id,
+            entity_id=entity_id,
+            note=note,
+            x=x,
+            y=y,
+        )}
+
+    def connect_cards(self, *, corkboard_id, source_card_id, target_card_id, relationship):
+        return {"edge": self._corkboard().connect_cards(
+            corkboard_id=corkboard_id,
+            source_card_id=source_card_id,
+            target_card_id=target_card_id,
+            relationship=relationship,
+        )}
+
+    def pull_thread(self, *, corkboard_id, edge_id, question, queries, limit=5):
+        return _evidence("pull", self._corkboard().pull_thread(
+            corkboard_id=corkboard_id,
+            edge_id=edge_id,
+            question=question,
+            queries=queries[:5],
+            limit=min(max(limit, 1), 10),
+        ))
+
+    def get_corkboard(self, corkboard_id):
+        return _evidence("corkboard", self._corkboard().get_corkboard(corkboard_id))

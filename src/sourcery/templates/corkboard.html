@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ board.name }} · Sourcery Corkboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/corkboard.css') }}">
+</head>
+<body>
+  <header class="case-header">
+    <p class="eyebrow">Sourcery · Corkboard</p>
+    <h1>{{ board.name }}</h1>
+    <p class="purpose">{{ board.purpose }}</p>
+  </header>
+
+  <main>
+    <section class="board" aria-label="Evidence Corkboard">
+      {% for edge in board.edges %}
+      <div class="thread" role="img" aria-label="red string — Hypothesis: {{ edge.relationship }}">
+        <span>Hypothesis · red string</span>
+      </div>
+      {% endfor %}
+
+      {% for card in board.cards %}
+      <article class="evidence-card {{ card.card_type }}" style="--x: {{ card.x }}%; --y: {{ card.y }}%;">
+        <span class="pin" aria-hidden="true"></span>
+        <p class="card-kind">{{ card.card_type }}</p>
+        {% if card.card_type == "page" %}
+          <h2>{{ card.page.document_title }}</h2>
+          <p class="folio">Page {{ card.page.page_number }}</p>
+          <blockquote>{{ card.page.text[:320] }}{% if card.page.text|length > 320 %}…{% endif %}</blockquote>
+          <a class="open-page" href="{{ card.page.lightbox_url }}">Open exact cited page <span aria-hidden="true">↗</span></a>
+        {% else %}
+          <h2>{{ card.entity.name }}</h2>
+          <p class="entity-type">{{ card.entity.entity_type }}</p>
+        {% endif %}
+        {% if card.note %}<p class="note">{{ card.note }}</p>{% endif %}
+      </article>
+      {% endfor %}
+    </section>
+
+    <aside class="proof-drawer" aria-labelledby="proof-heading">
+      <p class="eyebrow">Recorded reasoning</p>
+      <h2 id="proof-heading">Proof drawer</h2>
+      {% for edge in board.edges %}
+      <section class="proof-entry">
+        <h3>Hypothesis</h3>
+        <p>{{ edge.relationship }}</p>
+        <p class="receipt-id">Status: {{ edge.status }} · Style: red string</p>
+      </section>
+      {% endfor %}
+      {% for pull in board.pulls %}
+      <section class="proof-entry">
+        <h3>Pull the Thread receipt</h3>
+        <p>{{ pull.question }}</p>
+        <dl>
+          <dt>Queries</dt>
+          <dd>{{ pull.queries|join(' · ') }}</dd>
+          <dt>Pages returned</dt>
+          <dd>{{ pull.result_page_ids|length }}</dd>
+          <dt>Status</dt>
+          <dd>{{ pull.status }}</dd>
+        </dl>
+      </section>
+      {% endfor %}
+    </aside>
+  </main>
+</body>
+</html>

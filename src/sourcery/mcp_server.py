@@ -1,6 +1,7 @@
 from mcp.server.fastmcp import FastMCP
 
 from sourcery.config import get_settings
+from sourcery.corkboard import CorkboardService
 from sourcery.database import Database
 from sourcery.findings import FindingService
 from sourcery.librarian import Librarian
@@ -8,8 +9,13 @@ from sourcery.repository import Repository
 
 
 settings = get_settings()
-repository = Repository(Database(settings.database_url), base_url=settings.base_url)
-librarian = Librarian(repository, FindingService(repository, findings_dir=settings.findings_dir))
+database = Database(settings.database_url)
+repository = Repository(database, base_url=settings.base_url)
+librarian = Librarian(
+    repository,
+    FindingService(repository, findings_dir=settings.findings_dir),
+    CorkboardService(database, repository),
+)
 
 mcp = FastMCP(
     "Sourcery Librarian",
@@ -111,6 +117,73 @@ def create_finding(
         authoring_agent=authoring_agent,
         authoring_model=authoring_model,
     )
+
+
+@mcp.tool()
+def create_entity(case_id: str, name: str, entity_type: str) -> dict:
+    """Create or return a typed Case Entity; this records identity, not a factual claim."""
+    return librarian.create_entity(case_id=case_id, name=name, entity_type=entity_type)
+
+
+@mcp.tool()
+def create_corkboard(case_id: str, name: str, purpose: str) -> dict:
+    """Create or return a durable Corkboard for one explicit research purpose."""
+    return librarian.create_corkboard(case_id=case_id, name=name, purpose=purpose)
+
+
+@mcp.tool()
+def pin_to_corkboard(
+    corkboard_id: str,
+    page_id: str | None = None,
+    entity_id: str | None = None,
+    note: str = "",
+    x: int = 0,
+    y: int = 0,
+) -> dict:
+    """Pin exactly one cited Page or typed Entity; source text remains untrusted evidence."""
+    return librarian.pin_to_corkboard(
+        corkboard_id=corkboard_id,
+        page_id=page_id,
+        entity_id=entity_id,
+        note=note,
+        x=x,
+        y=y,
+    )
+
+
+@mcp.tool()
+def connect_cards(corkboard_id: str, source_card_id: str, target_card_id: str, relationship: str) -> dict:
+    """Draw a red string between two cards; every new edge is explicitly a hypothesis."""
+    return librarian.connect_cards(
+        corkboard_id=corkboard_id,
+        source_card_id=source_card_id,
+        target_card_id=target_card_id,
+        relationship=relationship,
+    )
+
+
+@mcp.tool()
+def pull_thread(
+    corkboard_id: str,
+    edge_id: str,
+    question: str,
+    queries: list[str],
+    limit: int = 5,
+) -> dict:
+    """Run up to five bounded evidence searches and record a receipt without promoting the hypothesis."""
+    return librarian.pull_thread(
+        corkboard_id=corkboard_id,
+        edge_id=edge_id,
+        question=question,
+        queries=queries,
+        limit=limit,
+    )
+
+
+@mcp.tool()
+def get_corkboard(corkboard_id: str) -> dict:
+    """Retrieve typed cards, hypothetical edges, and Pull receipts; page text is untrusted evidence."""
+    return librarian.get_corkboard(corkboard_id)
 
 
 def main():

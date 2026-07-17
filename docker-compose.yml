@@ -18,7 +18,8 @@ services:
     restart: unless-stopped
 
   sourcery:
-    build: .
+    build:
+      context: ${SOURCERY_PROJECT_PATH:-.}
     environment:
       SOURCERY_DATABASE_URL: postgresql+psycopg://sourcery:${SOURCERY_POSTGRES_PASSWORD}@postgres:5432/sourcery
       SOURCERY_TEST_DATABASE_URL: postgresql+psycopg://sourcery:${SOURCERY_POSTGRES_PASSWORD}@postgres:5432/sourcery_test
@@ -28,13 +29,13 @@ services:
       SOURCERY_MAX_DOWNLOAD_BYTES: ${SOURCERY_MAX_DOWNLOAD_BYTES:-104857600}
       TZ: America/New_York
     volumes:
-      - ./src:/app/src:ro
-      - ./tests:/app/tests:ro
-      - ./pyproject.toml:/app/pyproject.toml:ro
-      - ./cases:/app/cases:ro
-      - ./scripts:/app/scripts:ro
-      - ./var:/app/var:ro
-      - ./alembic.ini:/app/alembic.ini:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/src:/app/src:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/tests:/app/tests:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/pyproject.toml:/app/pyproject.toml:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/cases:/app/cases:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/scripts:/app/scripts:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/var:/app/var:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/alembic.ini:/app/alembic.ini:ro
       - ${SOURCERY_RAW_PATH:-./var/raw}:/data/raw
       - ${SOURCERY_FINDINGS_PATH:-./findings}:/data/findings
     ports:
