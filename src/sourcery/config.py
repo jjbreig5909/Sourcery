@@ -1,0 +1,19 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SOURCERY_", extra="ignore")
+
+    database_url: str
+    raw_dir: Path = Path("/data/raw")
+    findings_dir: Path = Path("/data/findings")
+    base_url: str = "http://localhost:8777"
+    max_download_bytes: int = 100 * 1024 * 1024
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

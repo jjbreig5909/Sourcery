@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.document_title }} · page {{ page.page_number }} · Sourcery</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/lightbox.css') }}">
+</head>
+<body>
+  <header class="receipt-rail">
+    <div>
+      <span class="wordmark">Sourcery Lightbox</span>
+      <strong>Original page {{ page.page_number }}</strong>
+    </div>
+    <div class="receipt-hash" title="SHA-256 {{ page.asset_sha256 }}">
+      <span>SHA-256</span>
+      <code>{{ page.asset_sha256 }}</code>
+    </div>
+  </header>
+
+  <main>
+    <section class="original-pane" aria-label="Original PDF page">
+      <iframe
+        title="Original PDF — {{ page.document_title }}, page {{ page.page_number }}"
+        src="/assets/{{ page.asset_sha256 }}#page={{ page.page_number }}"
+      ></iframe>
+    </section>
+
+    <article class="text-pane">
+      <nav aria-label="Page navigation">
+        {% if page.previous_page_id %}<a href="/lightbox/pages/{{ page.previous_page_id }}">← Previous</a>{% endif %}
+        <span>Source label {{ page.source_label }}</span>
+        {% if page.next_page_id %}<a href="/lightbox/pages/{{ page.next_page_id }}">Next →</a>{% endif %}
+      </nav>
+
+      <p class="eyebrow">Extracted evidence</p>
+      <h1>{{ page.document_title }}</h1>
+      <div class="extracted-text">{{ highlighted_text }}</div>
+
+      <aside class="provenance">
+        <h2>Receipt</h2>
+        <dl>
+          <div><dt>Original source</dt><dd><a href="{{ page.source_url }}">{{ page.source_url }}</a></dd></div>
+          <div><dt>Acquired</dt><dd>{{ page.acquired_at }}</dd></div>
+          <div><dt>Extraction</dt><dd>{% if page.processing %}{{ page.processing[0].tool }} {{ page.processing[0].version }} · {{ page.processing[0].outcome }}{% else %}Not recorded{% endif %}</dd></div>
+          <div><dt>Page state</dt><dd>{{ page.extraction_status }}</dd></div>
+        </dl>
+        {% if page.processing and page.processing[0].warnings %}
+          <div class="warning">{{ page.processing[0].warnings | join('; ') }}</div>
+        {% endif %}
+      </aside>
+    </article>
+  </main>
+</body>
+</html>

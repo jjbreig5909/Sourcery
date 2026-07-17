@@ -1,0 +1,106 @@
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from fpdf import FPDF
+
+from sourcery.extract import PdfExtractor
+from sourcery.intake import IntakeService
+from sourcery.repository import Repository
+
+
+def _two_page_pdf() -> bytes:
+    pdf = FPDF()
+    pdf.set_font("Helvetica", size=12)
+    pdf.add_page()
+    pdf.multi_cell(w=0, text="Supply chain disruptions and strong demand placed upward pressure on inflation.")
+    pdf.add_page()
+    pdf.multi_cell(w=0, text="Housing services inflation remained elevated even as goods inflation declined.")
+    return bytes(pdf.output())
+
+
+def _ingest_two_page_report(repository, tmp_path):
+    body = _two_page_pdf()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            return
+
+    server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        case = repository.create_case(
+            name="Extraction Fixture",
+            purpose="Prove page-addressable search.",
+            research_questions=["What drove inflation?"],
+            source_policy={"approved_hosts": ["0.0.0.0"]},
+        )
+        source = repository.create_source(
+            case_id=case["id"],
+            name="Fixture source",
+            publisher="Test publisher",
+            source_page_url="https://example.test/reports",
+        )
+        intake = IntakeService(repository, raw_dir=tmp_path, max_download_bytes=1_000_000)
+        result = intake.ingest_url(
+            case_id=case["id"],
+            source_id=source["id"],
+            url=f"http://0.0.0.0:{server.server_address[1]}/report.pdf",
+            title="Two-page inflation report",
+        )
+        return case, result
+    finally:
+        server.shutdown()
+        thread.join()
+
+
+def test_extraction_preserves_page_boundaries_and_records_lineage(database, tmp_path):
+    repository = Repository(database, base_url="http://sourcery.test")
+    _case, intake = _ingest_two_page_report(repository, tmp_path)
+
+    result = PdfExtractor(repository, raw_dir=tmp_path).extract_document(intake.document_id)
+    document = repository.get_document(intake.document_id)
+    first = repository.get_page(document["pages"][0]["id"])
+    second = repository.get_page(document["pages"][1]["id"])
+
+    assert result.page_count == 2
+    assert result.searchable_page_count == 2
+    assert "Supply chain disruptions" in first["text"]
+    assert "Housing services inflation" in second["text"]
+    assert first["page_number"] == 1
+    assert second["page_number"] == 2
+    assert document["processing"][0]["tool"] == "pypdf"
+    assert document["processing"][0]["outcome"] == "succeeded"
+
+
+def test_postgres_fts_exact_search_and_coverage_resolve_to_pages(database, tmp_path):
+    repository = Repository(database, base_url="http://sourcery.test")
+    case, intake = _ingest_two_page_report(repository, tmp_path)
+    PdfExtractor(repository, raw_dir=tmp_path).extract_document(intake.document_id)
+
+    fuzzy = repository.search(case_id=case["id"], query="supply chain disruptions", limit=10)
+    exact = repository.search_exact(case_id=case["id"], phrase="housing services inflation", limit=10)
+    coverage = repository.get_case_coverage(case["id"])
+
+    assert fuzzy[0]["page_number"] == 1
+    assert fuzzy[0]["match_reason"] == "PostgreSQL English full-text search"
+    assert fuzzy[0]["lightbox_url"].startswith("http://sourcery.test/lightbox/pages/page_")
+    assert exact[0]["page_number"] == 2
+    assert coverage == {
+        "known_documents": 1,
+        "acquired_documents": 1,
+        "processed_documents": 1,
+        "known_pages": 2,
+        "searchable_pages": 2,
+        "unsearchable_pages": 0,
+        "failed_captures": 0,
+        "quarantined_documents": 0,
+        "searchable_percent": 100.0,
+    }

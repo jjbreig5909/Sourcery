@@ -1,0 +1,108 @@
+import argparse
+import json
+import sys
+from datetime import date
+from pathlib import Path
+
+from sourcery.config import get_settings
+from sourcery.database import Database
+from sourcery.extract import PdfExtractor
+from sourcery.findings import FindingService
+from sourcery.intake import IntakeService
+from sourcery.manifests import load_manifest
+from sourcery.repository import Repository
+
+
+def ingest_manifest(path, *, repository, intake, extractor):
+    manifest = load_manifest(path)
+    case = repository.create_case(**manifest["case"])
+    source = repository.create_source(case_id=case["id"], **manifest["source"])
+    ingested = 0
+    reused = 0
+    documents = []
+    for index, item in enumerate(manifest["documents"], start=1):
+        existing = repository.find_document_by_url(case["id"], item["url"])
+        if existing:
+            document_id = existing["id"]
+            reused += 1
+            if existing["status"] != "processed":
+                extractor.extract_document(document_id)
+        else:
+            print(f"[{index}/{len(manifest['documents'])}] Acquiring {item['title']}", file=sys.stderr, flush=True)
+            acquired = intake.ingest_url(
+                case_id=case["id"],
+                source_id=source["id"],
+                url=item["url"],
+                title=item["title"],
+                source_date=date.fromisoformat(item["source_date"]) if item.get("source_date") else None,
+                referrer=source["source_page_url"],
+            )
+            document_id = acquired.document_id
+            extractor.extract_document(document_id)
+            ingested += 1
+        documents.append(document_id)
+    return {
+        "case_id": case["id"],
+        "case_slug": case["slug"],
+        "source_id": source["id"],
+        "ingested_documents": ingested,
+        "reused_documents": reused,
+        "document_ids": documents,
+        "coverage": repository.get_case_coverage(case["id"]),
+    }
+
+
+def _services():
+    settings = get_settings()
+    database = Database(settings.database_url)
+    repository = Repository(database, base_url=settings.base_url)
+    return (
+        settings,
+        repository,
+        IntakeService(repository, raw_dir=settings.raw_dir, max_download_bytes=settings.max_download_bytes),
+        PdfExtractor(repository, raw_dir=settings.raw_dir),
+        FindingService(repository, findings_dir=settings.findings_dir),
+    )
+
+
+def _parser():
+    parser = argparse.ArgumentParser(prog="sourcery")
+    commands = parser.add_subparsers(dest="command", required=True)
+    ingest = commands.add_parser("ingest-manifest", help="Acquire and extract an approved Case manifest")
+    ingest.add_argument("path", type=Path)
+    search = commands.add_parser("search", help="Search one Case")
+    search.add_argument("case_id")
+    search.add_argument("query")
+    search.add_argument("--exact", action="store_true")
+    search.add_argument("--limit", type=int, default=20)
+    coverage = commands.add_parser("coverage", help="Report one Case's processing coverage")
+    coverage.add_argument("case_id")
+    finding = commands.add_parser("create-finding", help="Create a Finding from a JSON payload")
+    finding.add_argument("payload", type=Path)
+    commands.add_parser("stats", help="Report corpus totals")
+    return parser
+
+
+def main():
+    args = _parser().parse_args()
+    _settings, repository, intake, extractor, finding_service = _services()
+    if args.command == "ingest-manifest":
+        result = ingest_manifest(args.path, repository=repository, intake=intake, extractor=extractor)
+    elif args.command == "search":
+        if args.exact:
+            result = repository.search_exact(case_id=args.case_id, phrase=args.query, limit=args.limit)
+        else:
+            result = repository.search(case_id=args.case_id, query=args.query, limit=args.limit)
+    elif args.command == "coverage":
+        result = repository.get_case_coverage(args.case_id)
+    elif args.command == "create-finding":
+        result = finding_service.create_finding(**json.loads(args.payload.read_text(encoding="utf-8")))
+    elif args.command == "stats":
+        result = repository.corpus_stats()
+    else:
+        raise AssertionError(args.command)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
