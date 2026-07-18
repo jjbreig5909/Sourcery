@@ -228,6 +228,15 @@ Index(
 
 class CorkboardEdge(Base):
     __tablename__ = "corkboard_edges"
+    __table_args__ = (
+        CheckConstraint(
+            "(status = 'hypothesis' AND style = 'red_string') OR "
+            "(status = 'inferred' AND style = 'dashed') OR "
+            "(status = 'evidenced' AND style = 'solid') OR "
+            "(status = 'snipped' AND style = 'snipped')",
+            name="ck_corkboard_edges_state_style",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     corkboard_id: Mapped[str] = mapped_column(ForeignKey("corkboards.id", ondelete="CASCADE"), index=True)
@@ -236,6 +245,100 @@ class CorkboardEdge(Base):
     relationship: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(40), default="hypothesis", nullable=False)
     style: Mapped[str] = mapped_column(String(40), default="red_string", nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class EdgeRevisionProposal(Base):
+    __tablename__ = "edge_revision_proposals"
+    __table_args__ = (
+        CheckConstraint(
+            "(proposed_status = 'hypothesis' AND proposed_style = 'red_string') OR "
+            "(proposed_status = 'inferred' AND proposed_style = 'dashed') OR "
+            "(proposed_status = 'evidenced' AND proposed_style = 'solid') OR "
+            "(proposed_status = 'snipped' AND proposed_style = 'snipped')",
+            name="ck_edge_revision_proposals_state_style",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    edge_id: Mapped[str] = mapped_column(ForeignKey("corkboard_edges.id"), index=True)
+    base_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    base_relationship: Mapped[str] = mapped_column(Text, nullable=False)
+    base_status: Mapped[str] = mapped_column(String(40), nullable=False)
+    base_style: Mapped[str] = mapped_column(String(40), nullable=False)
+    proposed_relationship: Mapped[str] = mapped_column(Text, nullable=False)
+    proposed_status: Mapped[str] = mapped_column(String(40), nullable=False)
+    proposed_style: Mapped[str] = mapped_column(String(40), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    inference: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    authoring_agent: Mapped[str] = mapped_column(String(200), nullable=False)
+    authoring_model: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class EdgeEvidenceRef(Base):
+    __tablename__ = "edge_evidence_refs"
+    __table_args__ = (
+        UniqueConstraint("proposal_id", "page_id", "role", "excerpt"),
+        CheckConstraint(
+            "role IN ('supporting', 'contradicting', 'limiting')",
+            name="ck_edge_evidence_refs_role",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    proposal_id: Mapped[str] = mapped_column(ForeignKey("edge_revision_proposals.id"), index=True)
+    page_id: Mapped[str] = mapped_column(ForeignKey("pages.id"), index=True)
+    role: Mapped[str] = mapped_column(String(40), nullable=False)
+    excerpt: Mapped[str] = mapped_column(Text, nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class EdgeRevisionDecision(Base):
+    __tablename__ = "edge_revision_decisions"
+    __table_args__ = (
+        CheckConstraint(
+            "outcome IN ('accepted', 'rejected')",
+            name="ck_edge_revision_decisions_outcome",
+        ),
+        CheckConstraint(
+            "(outcome = 'accepted' "
+            "AND applied_relationship IS NOT NULL "
+            "AND applied_status IS NOT NULL "
+            "AND applied_style IS NOT NULL "
+            "AND applied_rationale IS NOT NULL "
+            "AND applied_inference IS NOT NULL "
+            "AND applied_version IS NOT NULL) OR "
+            "(outcome = 'rejected' "
+            "AND applied_relationship IS NULL "
+            "AND applied_status IS NULL "
+            "AND applied_style IS NULL "
+            "AND applied_rationale IS NULL "
+            "AND applied_inference IS NULL "
+            "AND applied_version IS NULL)",
+            name="ck_edge_revision_decisions_application",
+        ),
+        UniqueConstraint("proposal_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    proposal_id: Mapped[str] = mapped_column(ForeignKey("edge_revision_proposals.id"), index=True)
+    outcome: Mapped[str] = mapped_column(String(40), nullable=False)
+    reviewer: Mapped[str] = mapped_column(String(200), nullable=False)
+    decision_note: Mapped[str] = mapped_column(Text, nullable=False)
+    observed_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    observed_relationship: Mapped[str] = mapped_column(Text, nullable=False)
+    observed_status: Mapped[str] = mapped_column(String(40), nullable=False)
+    observed_style: Mapped[str] = mapped_column(String(40), nullable=False)
+    applied_relationship: Mapped[str | None] = mapped_column(Text)
+    applied_status: Mapped[str | None] = mapped_column(String(40))
+    applied_style: Mapped[str | None] = mapped_column(String(40))
+    applied_rationale: Mapped[str | None] = mapped_column(Text)
+    applied_inference: Mapped[str | None] = mapped_column(Text)
+    applied_version: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 

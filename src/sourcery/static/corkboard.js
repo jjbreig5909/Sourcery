@@ -7,7 +7,11 @@ async function request(url, { method = "GET", body } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const payload = await response.json();
-  if (!response.ok) throw new Error(payload.detail || "The Corkboard write failed");
+  if (!response.ok) {
+    const error = new Error(payload.detail || "The Corkboard write failed");
+    error.status = response.status;
+    throw error;
+  }
   return payload;
 }
 
@@ -270,6 +274,40 @@ if (board) {
         submit.disabled = false;
       }
     });
+  });
+
+  document.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-edge-decision]");
+    if (!form) return;
+    event.preventDefault();
+    const body = {
+      outcome: form.dataset.decisionMode === "reject" ? "rejected" : "accepted",
+      reviewer: "Jeff",
+      decision_note: form.elements.decision_note.value,
+    };
+    if (form.dataset.decisionMode === "edit") {
+      Object.assign(body, {
+        relationship: form.elements.relationship.value,
+        status: form.elements.status.value,
+        rationale: form.elements.rationale.value,
+        inference: form.elements.inference.value,
+      });
+    }
+    const controls = [...form.elements];
+    controls.forEach((control) => { control.disabled = true; });
+    try {
+      await request(
+        `/api/corkboards/${encodeURIComponent(boardId)}/edges/${encodeURIComponent(form.dataset.edgeId)}` +
+          `/proposals/${encodeURIComponent(form.dataset.proposalId)}/decisions`,
+        { method: "POST", body },
+      );
+      setStatus(`${body.outcome === "accepted" ? "Proposal accepted" : "Proposal rejected"}. Reloading canonical review history.`);
+      window.location.reload();
+    } catch (error) {
+      controls.forEach((control) => { control.disabled = false; });
+      const guidance = error.status === 409 ? `${error.message} Review the current edge before submitting a replacement.` : error.message;
+      setStatus(guidance, "error");
+    }
   });
 
   drawEdges();

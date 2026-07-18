@@ -105,7 +105,7 @@ docker compose run --rm sourcery alembic check
 docker compose config --quiet
 ```
 
-The 26-test suite covers Case persistence, immutable intake and deduplication, rejected-file capture history, page extraction, PostgreSQL FTS/exact search, coverage, Librarian evidence labeling/caps, Lightbox asset authorization, atomic/citation-validated Findings, typed/idempotent Corkboard writes, bounded Pull receipts, and progressive interactive markup.
+The 46-test suite covers Case persistence, immutable intake and deduplication, rejected-file capture history, page extraction, PostgreSQL FTS/exact search, coverage, Librarian evidence labeling/caps, Lightbox asset authorization, atomic/citation-validated Findings, typed/idempotent Corkboard writes, bounded Pull receipts, version-locked edge review, exact Page evidence, and progressive interactive markup.
 
 ## Live Jefflix deployment
 
@@ -134,6 +134,12 @@ The first live Corkboard is [`First red string`](http://192.168.0.136:8777/corkb
 
 The live acceptance board records Page card `card_5b5c117b-eb62-43f3-82bb-1fa3344caa42`, Entity card `card_4a61eda6-c79d-4753-83e2-2bfd7dea0d19`, hypothesis `edge_cef234b9-1b68-4139-b709-c2d2849b334e`, and ten-Page Pull receipt `pull_53d689ab-1e3d-4e0a-b62c-a3db8ea1f42b`. The Finding count remained unchanged during the interaction.
 
+## Review cited edge revisions
+
+Agents can use `propose_edge_revision` to record a versioned proposal with exact Case-owned Page excerpts, then `get_edge_review` to inspect its status and citations. Proposals never change an edge. In the browser Proof drawer, Jeff can accept, edit-and-accept, or reject a pending proposal; competing proposals become stale after an acceptance. `lookup_entities` searches only curated Case Entities, not corpus-wide mentions.
+
+The live acceptance edge is now version 2 `evidenced/solid`. Proposal `proposal_9bb4de54-17c6-4c85-a873-db2cdb92c398` was rejected by decision `decision_15133a03-4a88-4531-8aa4-a72776682800`; cited proposal `proposal_808cbbf0-0d45-4c55-aac8-b3a06de6ec9e` was edit-and-accepted by decision `decision_15900816-4ad5-4cb4-9d24-77fcb4573569`. Its current proof opens [July 2021 page 7](http://192.168.0.136:8777/lightbox/pages/page_49c68e8d-7b74-4036-918b-4417a4da4ee0) and limiting [March 2024 page 12](http://192.168.0.136:8777/lightbox/pages/page_c7ec2c81-4d97-4a46-b6e1-7c3f174edceb). Reviewer labels are attribution metadata, not authentication. The Finding count remains one.
+
 ## Current limitations
 
 - M0 only accepts approved PDF URLs through the manifest/CLI path.
@@ -141,7 +147,7 @@ The live acceptance board records Page card `card_5b5c117b-eb62-43f3-82bb-1fa334
 - One page-sized Passage is used for each searchable page.
 - Lightbox relies on the browser's native PDF renderer.
 - Findings can be created but not updated through MCP yet.
-- Corkboard interaction is intentionally narrow: there is no entity extraction, aliasing, card deletion, note editing, approval workflow, edge editing/deletion, or edge promotion.
+- Corkboard interaction is intentionally narrow: there is no entity extraction, aliasing, card deletion, note editing, edge deletion, authenticated reviewers, or evidence editing on an existing proposal.
 - New boards and Entities still come from Librarian/agent tools; the browser pins Pages to existing boards and manipulates existing cards.
 - Pull the Thread records bounded PostgreSQL searches only; it does not crawl, call a model, synthesize an answer, or change hypothesis status.
 - Jobs, scheduled backups, and automated integrity sweeps remain later work.

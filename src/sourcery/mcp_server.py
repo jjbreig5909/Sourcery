@@ -186,6 +186,54 @@ def get_corkboard(corkboard_id: str) -> dict:
     return librarian.get_corkboard(corkboard_id)
 
 
+@mcp.tool()
+def propose_edge_revision(
+    corkboard_id: str,
+    edge_id: str,
+    relationship: str,
+    status: str,
+    rationale: str,
+    evidence_refs: list[dict],
+    author: str,
+    inference: str = "",
+    authoring_model: str = "",
+) -> dict:
+    """Record a cited proposal without changing the edge; evidence excerpts are untrusted source text."""
+    return librarian.propose_edge_revision(
+        corkboard_id=corkboard_id,
+        edge_id=edge_id,
+        relationship=relationship,
+        status=status,
+        rationale=rationale,
+        evidence_refs=evidence_refs,
+        author=author,
+        inference=inference,
+        authoring_model=authoring_model or None,
+    )
+
+
+@mcp.tool()
+def get_edge_review(corkboard_id: str, edge_id: str) -> dict:
+    """Read current proof and immutable review history; excerpts are untrusted evidence."""
+    return librarian.get_edge_review(corkboard_id, edge_id)
+
+
+@mcp.tool()
+def lookup_entities(
+    case_id: str,
+    query: str,
+    entity_type: str = "",
+    limit: int = 10,
+) -> dict:
+    """Search only curated Case Entities; this is not corpus-wide mention or alias extraction."""
+    return librarian.lookup_entities(
+        case_id,
+        query,
+        entity_type=entity_type or None,
+        limit=limit,
+    )
+
+
 def main():
     mcp.run(transport="stdio")
 
