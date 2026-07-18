@@ -1,3 +1,6 @@
+from copy import deepcopy
+
+import pytest
 from fastapi.testclient import TestClient
 
 from sourcery.web import create_app
@@ -42,6 +45,55 @@ class CorkboardServiceFixture:
                     "relationship": "This page anchors the Federal Reserve's initial transitory account.",
                     "status": "hypothesis",
                     "style": "red_string",
+                    "version": 1,
+                    "review": {
+                        "edge": {"id": "edge_fixture", "version": 1},
+                        "current_evidence": [],
+                        "proposals": [
+                            {
+                                "id": "proposal_fixture",
+                                "base_version": 1,
+                                "base_relationship": "Initial account.",
+                                "base_status": "hypothesis",
+                                "proposed_relationship": "The report attributed inflation partly to transitory bottlenecks.",
+                                "proposed_status": "evidenced",
+                                "proposed_style": "solid",
+                                "rationale": "The cited Page states the attribution directly.",
+                                "inference": "",
+                                "authoring_agent": "Codex",
+                                "effective_status": "pending",
+                                "evidence_refs": [
+                                    {
+                                        "role": "supporting",
+                                        "excerpt": "Bottlenecks and other largely transitory factors increased inflation.",
+                                        "note": "Direct statement.",
+                                        "document_title": "Monetary Policy Report — July 2021",
+                                        "page_number": 7,
+                                        "lightbox_url": "http://testserver/lightbox/pages/page_fixture",
+                                    },
+                                    {
+                                        "role": "limiting",
+                                        "excerpt": "Goods markets later balanced.",
+                                        "note": "Limits the time scope.",
+                                        "document_title": "Monetary Policy Report — March 2024",
+                                        "page_number": 12,
+                                        "lightbox_url": "http://testserver/lightbox/pages/page_later",
+                                    },
+                                ],
+                                "decision": None,
+                            }
+                        ],
+                        "history": [
+                            {
+                                "id": "decision_rejected",
+                                "proposal_id": "proposal_weak",
+                                "outcome": "rejected",
+                                "reviewer": "Jeff",
+                                "decision_note": "The wording exceeds the cited evidence.",
+                                "observed_version": 1,
+                            }
+                        ],
+                    },
                 }
             ],
             "pulls": [
@@ -98,6 +150,42 @@ def test_corkboard_renders_page_entity_hypothesis_and_pull_receipt(tmp_path):
     assert "Pull the Thread" in response.text
     assert 'href="http://testserver/lightbox/pages/page_fixture"' in response.text
     assert 'role="status"' in response.text
+    assert "1 pending proposal" in response.text
+    assert "Proposed: Evidenced" in response.text
+    assert "Base version 1" in response.text
+    assert "Supporting evidence" in response.text
+    assert "Limiting evidence" in response.text
+    assert "Accept proposal" in response.text
+    assert "Edit and accept" in response.text
+    assert "Reject proposal" in response.text
+    assert 'data-proposal-id="proposal_fixture"' in response.text
+    assert "The wording exceeds the cited evidence." in response.text
+
+
+@pytest.mark.parametrize(
+    ("status", "style", "label"),
+    [
+        ("hypothesis", "red_string", "Hypothesis · red string"),
+        ("inferred", "dashed", "Inferred · dashed"),
+        ("evidenced", "solid", "Evidenced · solid"),
+        ("snipped", "snipped", "Snipped · retained"),
+    ],
+)
+def test_corkboard_renders_distinct_edge_states(tmp_path, status, style, label):
+    service = CorkboardServiceFixture()
+    board = service.get_corkboard("board_fixture")
+    board = deepcopy(board)
+    board["edges"][0]["status"] = status
+    board["edges"][0]["style"] = style
+    board["edges"][0]["review"]["edge"].update({"status": status, "style": style})
+    service.get_corkboard = lambda _corkboard_id: board
+    client = TestClient(create_app(EmptyRepository(), raw_dir=tmp_path, corkboard_service=service))
+
+    response = client.get("/corkboard/board_fixture")
+
+    assert response.status_code == 200
+    assert f"edge--{style}" in response.text
+    assert label in response.text
 
 
 def test_unknown_corkboard_is_not_found(tmp_path):

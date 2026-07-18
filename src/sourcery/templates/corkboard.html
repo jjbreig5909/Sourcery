@@ -37,6 +37,7 @@
       <svg class="thread-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         {% for edge in board.edges %}
         <line
+          class="edge--{{ edge.style }}"
           data-edge-line
           data-edge-id="{{ edge.id }}"
           data-source-card-id="{{ edge.source_card_id }}"
@@ -48,13 +49,13 @@
       {% for edge in board.edges %}
       <button
         type="button"
-        class="edge-handle"
+        class="edge-handle edge--{{ edge.style }}"
         data-edge-id="{{ edge.id }}"
         data-source-card-id="{{ edge.source_card_id }}"
         data-target-card-id="{{ edge.target_card_id }}"
         aria-controls="proof-{{ edge.id }}"
-        aria-label="Open Hypothesis: {{ edge.relationship }}"
-      >Hypothesis · red string</button>
+        aria-label="Open {{ edge.status }} edge: {{ edge.relationship }}"
+      >{% if edge.status == "hypothesis" %}Hypothesis · red string{% elif edge.status == "inferred" %}Inferred · dashed{% elif edge.status == "evidenced" %}Evidenced · solid{% else %}Snipped · retained{% endif %}{% set pending_count = edge.review.proposals|selectattr("effective_status", "equalto", "pending")|list|length %}{% if pending_count %} · {{ pending_count }} pending{% endif %}</button>
       {% endfor %}
 
       {% for card in board.cards %}
@@ -94,11 +95,81 @@
       {% for edge in board.edges %}
       <section class="proof-entry" id="proof-{{ edge.id }}" data-proof-edge data-edge-id="{{ edge.id }}" tabindex="-1">
         <div class="proof-entry__heading">
-          <h3>Hypothesis</h3>
-          <p class="receipt-id">Status: {{ edge.status }} · Style: red string</p>
+          <h3>{{ edge.status|title }}</h3>
+          <p class="receipt-id">Version {{ edge.version }} · Status: {{ edge.status }} · Style: {{ edge.style }}</p>
         </div>
         <div>
           <p class="relationship">{{ edge.relationship }}</p>
+          {% set pending = edge.review.proposals|selectattr("effective_status", "equalto", "pending")|list %}
+          <p class="proposal-count">{{ pending|length }} pending proposal{% if pending|length != 1 %}s{% endif %}</p>
+
+          {% if edge.review.current_evidence %}
+          <section class="current-proof">
+            <h4>Current cited proof</h4>
+            <ul class="evidence-list">
+              {% for evidence in edge.review.current_evidence %}
+              <li><strong>{{ evidence.role|title }} evidence</strong> · <a href="{{ evidence.lightbox_url }}">{{ evidence.document_title }} · page {{ evidence.page_number }}</a><blockquote>{{ evidence.excerpt }}</blockquote><p>{{ evidence.note }}</p></li>
+              {% endfor %}
+            </ul>
+          </section>
+          {% endif %}
+
+          {% for proposal in edge.review.proposals %}
+          <article class="proposal-card proposal--{{ proposal.effective_status }}" data-proposal-id="{{ proposal.id }}">
+            <header><h4>Proposed: {{ proposal.proposed_status|title }}</h4><p class="receipt-id">Base version {{ proposal.base_version }} · {{ proposal.effective_status }}</p></header>
+            <dl>
+              <dt>Base wording</dt><dd>{{ proposal.base_relationship }}</dd>
+              <dt>Proposed wording</dt><dd>{{ proposal.proposed_relationship }}</dd>
+              <dt>Rationale</dt><dd>{{ proposal.rationale }}</dd>
+              {% if proposal.inference %}<dt>Inference</dt><dd>{{ proposal.inference }}</dd>{% endif %}
+              <dt>Author</dt><dd>{{ proposal.authoring_agent }}</dd>
+            </dl>
+            {% if proposal.evidence_refs %}
+            <ul class="evidence-list">
+              {% for evidence in proposal.evidence_refs %}
+              <li><strong>{{ evidence.role|title }} evidence</strong> · <a href="{{ evidence.lightbox_url }}">{{ evidence.document_title }} · page {{ evidence.page_number }}</a><blockquote>{{ evidence.excerpt }}</blockquote><p>{{ evidence.note }}</p></li>
+              {% endfor %}
+            </ul>
+            {% endif %}
+            {% if proposal.effective_status == "pending" %}
+            <div class="decision-controls">
+              <form data-edge-decision data-edge-id="{{ edge.id }}" data-proposal-id="{{ proposal.id }}" data-decision-mode="accept">
+                <label>Review note <input name="decision_note" maxlength="2000" value="Evidence checked."></label>
+                <button type="submit">Accept proposal</button>
+              </form>
+              <details>
+                <summary>Edit and accept</summary>
+                <form data-edge-decision data-edge-id="{{ edge.id }}" data-proposal-id="{{ proposal.id }}" data-decision-mode="edit">
+                  <label>Relationship <textarea name="relationship" maxlength="2000" required>{{ proposal.proposed_relationship }}</textarea></label>
+                  <label>State <select name="status"><option value="hypothesis"{% if proposal.proposed_status == "hypothesis" %} selected{% endif %}>Hypothesis</option><option value="inferred"{% if proposal.proposed_status == "inferred" %} selected{% endif %}>Inferred</option><option value="evidenced"{% if proposal.proposed_status == "evidenced" %} selected{% endif %}>Evidenced</option><option value="snipped"{% if proposal.proposed_status == "snipped" %} selected{% endif %}>Snipped</option></select></label>
+                  <label>Rationale <textarea name="rationale" maxlength="4000" required>{{ proposal.rationale }}</textarea></label>
+                  <label>Inference <textarea name="inference" maxlength="4000">{{ proposal.inference }}</textarea></label>
+                  <label>Review note <input name="decision_note" maxlength="2000" value="Evidence checked and wording edited."></label>
+                  <button type="submit">Edit and accept</button>
+                </form>
+              </details>
+              <form data-edge-decision data-edge-id="{{ edge.id }}" data-proposal-id="{{ proposal.id }}" data-decision-mode="reject">
+                <label>Rejection reason <input name="decision_note" maxlength="2000" required></label>
+                <button type="submit" class="quiet">Reject proposal</button>
+              </form>
+            </div>
+            {% elif proposal.effective_status == "stale" %}
+            <p class="stale-guidance">The edge changed after this proposal. Submit a replacement proposal to accept new wording.</p>
+            <form data-edge-decision data-edge-id="{{ edge.id }}" data-proposal-id="{{ proposal.id }}" data-decision-mode="reject">
+              <label>Rejection reason <input name="decision_note" maxlength="2000" required></label>
+              <button type="submit" class="quiet">Reject proposal</button>
+            </form>
+            {% endif %}
+          </article>
+          {% endfor %}
+
+          {% if edge.review.history %}
+          <section class="decision-history"><h4>Review history</h4><ol>
+            {% for decision in edge.review.history|reverse %}
+            <li><strong>{{ decision.outcome|title }}</strong> by {{ decision.reviewer }} at observed version {{ decision.observed_version }}{% if decision.applied_version %}; applied version {{ decision.applied_version }}{% endif %}. <span>{{ decision.decision_note }}</span></li>
+            {% endfor %}
+          </ol></section>
+          {% endif %}
           {% for pull in board.pulls %}
           {% if pull.edge_id == edge.id %}
           <section class="pull-receipt">
