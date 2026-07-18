@@ -14,15 +14,59 @@
   </header>
 
   <main>
-    <section class="board" aria-label="Evidence Corkboard">
-      {% for edge in board.edges %}
-      <div class="thread" role="img" aria-label="red string — Hypothesis: {{ edge.relationship }}">
-        <span>Hypothesis · red string</span>
+    <section class="board-tools" aria-label="Corkboard controls">
+      <div class="board-tools__primary">
+        <button type="button" data-connect-start>Connect cards</button>
+        <button type="button" class="quiet" data-connect-cancel hidden>Cancel</button>
+        <p data-connect-guidance>Select two evidence cards to draw a red-string hypothesis.</p>
       </div>
+      <form class="connection-form" data-connection-form hidden>
+        <div>
+          <span class="field-label">Connection</span>
+          <p><strong data-source-label>First card</strong> → <strong data-target-label>Second card</strong></p>
+        </div>
+        <label>
+          Relationship to investigate
+          <textarea name="relationship" rows="2" maxlength="2000" required placeholder="State the hypothesis; do not overclaim the evidence."></textarea>
+        </label>
+        <button type="submit">Draw red string</button>
+      </form>
+    </section>
+
+    <section class="board" data-corkboard-id="{{ board.id }}" aria-label="Evidence Corkboard">
+      <svg class="thread-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        {% for edge in board.edges %}
+        <line
+          data-edge-line
+          data-edge-id="{{ edge.id }}"
+          data-source-card-id="{{ edge.source_card_id }}"
+          data-target-card-id="{{ edge.target_card_id }}"
+        ></line>
+        {% endfor %}
+      </svg>
+
+      {% for edge in board.edges %}
+      <button
+        type="button"
+        class="edge-handle"
+        data-edge-id="{{ edge.id }}"
+        data-source-card-id="{{ edge.source_card_id }}"
+        data-target-card-id="{{ edge.target_card_id }}"
+        aria-controls="proof-{{ edge.id }}"
+        aria-label="Open Hypothesis: {{ edge.relationship }}"
+      >Hypothesis · red string</button>
       {% endfor %}
 
       {% for card in board.cards %}
-      <article class="evidence-card {{ card.card_type }}" style="--x: {{ card.x }}%; --y: {{ card.y }}%;">
+      <article
+        class="evidence-card {{ card.card_type }}"
+        style="--x: {{ card.x }}%; --y: {{ card.y }}%;"
+        tabindex="0"
+        data-card-id="{{ card.id }}"
+        data-card-x="{{ card.x }}"
+        data-card-y="{{ card.y }}"
+        aria-label="{{ card.card_type }} card: {% if card.card_type == 'page' %}{{ card.page.document_title }}, page {{ card.page.page_number }}{% else %}{{ card.entity.name }}{% endif %}"
+      >
         <span class="pin" aria-hidden="true"></span>
         <p class="card-kind">{{ card.card_type }}</p>
         {% if card.card_type == "page" %}
@@ -39,31 +83,70 @@
       {% endfor %}
     </section>
 
+    <p class="board-status" role="status" aria-live="polite" data-board-status></p>
+
     <aside class="proof-drawer" aria-labelledby="proof-heading">
       <p class="eyebrow">Recorded reasoning</p>
       <h2 id="proof-heading">Proof drawer</h2>
+      {% if not board.edges %}
+      <p class="empty-proof">No hypotheses yet. Connect two cards to begin a traceable line of inquiry.</p>
+      {% endif %}
       {% for edge in board.edges %}
-      <section class="proof-entry">
-        <h3>Hypothesis</h3>
-        <p>{{ edge.relationship }}</p>
-        <p class="receipt-id">Status: {{ edge.status }} · Style: red string</p>
-      </section>
-      {% endfor %}
-      {% for pull in board.pulls %}
-      <section class="proof-entry">
-        <h3>Pull the Thread receipt</h3>
-        <p>{{ pull.question }}</p>
-        <dl>
-          <dt>Queries</dt>
-          <dd>{{ pull.queries|join(' · ') }}</dd>
-          <dt>Pages returned</dt>
-          <dd>{{ pull.result_page_ids|length }}</dd>
-          <dt>Status</dt>
-          <dd>{{ pull.status }}</dd>
-        </dl>
+      <section class="proof-entry" id="proof-{{ edge.id }}" data-proof-edge data-edge-id="{{ edge.id }}" tabindex="-1">
+        <div class="proof-entry__heading">
+          <h3>Hypothesis</h3>
+          <p class="receipt-id">Status: {{ edge.status }} · Style: red string</p>
+        </div>
+        <div>
+          <p class="relationship">{{ edge.relationship }}</p>
+          {% for pull in board.pulls %}
+          {% if pull.edge_id == edge.id %}
+          <section class="pull-receipt">
+            <h4>Pull the Thread receipt</h4>
+            <p>{{ pull.question }}</p>
+            <dl>
+              <dt>Queries</dt>
+              <dd>{{ pull.queries|join(' · ') }}</dd>
+              <dt>Pages returned</dt>
+              <dd>{{ pull.result_page_ids|length }}</dd>
+              <dt>Status</dt>
+              <dd>{{ pull.status }}</dd>
+            </dl>
+            {% if pull.results %}
+            <ol class="pull-results">
+              {% for result in pull.results %}
+              <li>
+                <a href="{{ result.lightbox_url }}">{{ result.document_title }} · page {{ result.page_number }}</a>
+                <span>{{ result.match_reason }} · query “{{ result.query }}”</span>
+              </li>
+              {% endfor %}
+            </ol>
+            {% endif %}
+          </section>
+          {% endif %}
+          {% endfor %}
+
+          <form class="pull-form" data-pull-form data-edge-id="{{ edge.id }}">
+            <h4>Pull the Thread</h4>
+            <label>
+              Research question
+              <input name="question" maxlength="2000" required placeholder="How did this account change?">
+            </label>
+            <label>
+              Search queries <span>one per line, up to five</span>
+              <textarea name="queries" rows="3" required placeholder="bottlenecks&#10;transitory inflation"></textarea>
+            </label>
+            <label class="result-limit">
+              Results per query
+              <input name="limit" type="number" min="1" max="10" value="5" required>
+            </label>
+            <button type="submit">Pull the Thread</button>
+          </form>
+        </div>
       </section>
       {% endfor %}
     </aside>
   </main>
+  <script type="module" src="{{ url_for('static', path='/corkboard.js') }}"></script>
 </body>
 </html>
