@@ -115,15 +115,42 @@ class JobQueue:
         force_request_id: str | None = None,
     ) -> dict:
         suffix = force_request_id or profile_hash
-        return self.enqueue(
-            kind="ocr_page",
-            case_id=case_id,
-            source_id=source_id,
-            idempotency_key=f"ocr:{page_id}:{suffix}",
-            payload={"page_id": page_id, "profile_hash": profile_hash, "reason": reason},
-            priority=priority,
-            max_attempts=3,
-        )
+        idempotency_key = f"ocr:{page_id}:{suffix}"
+        created_at = _utc()
+        payload = {"page_id": page_id, "profile_hash": profile_hash, "reason": reason}
+        with self.database.session() as session:
+            inserted_id = session.scalar(
+                insert(Job)
+                .values(
+                    id=new_id("job"),
+                    case_id=case_id,
+                    source_id=source_id,
+                    kind="ocr_page",
+                    idempotency_key=idempotency_key,
+                    payload=payload,
+                    priority=priority,
+                    max_attempts=3,
+                    available_at=created_at,
+                    created_at=created_at,
+                    updated_at=created_at,
+                )
+                .on_conflict_do_nothing(index_elements=[Job.idempotency_key])
+                .returning(Job.id)
+            )
+            job = session.get(Job, inserted_id) if inserted_id else session.scalar(
+                select(Job).where(Job.idempotency_key == idempotency_key).with_for_update()
+            )
+            if (
+                inserted_id is None
+                and force_request_id is None
+                and job.state in {"queued", "leased"}
+                and priority > job.priority
+            ):
+                job.priority = priority
+                job.payload = {**job.payload, "reason": reason}
+                job.updated_at = created_at
+            session.flush()
+            return {**_job_dict(job), "created": inserted_id is not None}
 
     def configure_feed(
         self,
