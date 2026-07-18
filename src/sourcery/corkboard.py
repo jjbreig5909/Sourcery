@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from sourcery.edge_review import (
     EVIDENCE_ROLES,
+    StaleProposalError,
     normalize_excerpt,
     optional_text,
     required_text,
@@ -18,6 +19,7 @@ from sourcery.models import (
     CorkboardEdge,
     Document,
     EdgeEvidenceRef,
+    EdgeRevisionDecision,
     EdgeRevisionProposal,
     Entity,
     Page,
@@ -95,7 +97,31 @@ def _evidence_ref_dict(reference, page):
     }
 
 
-def _proposal_dict(proposal, evidence_refs, edge_version):
+def _decision_dict(decision):
+    return {
+        "id": decision.id,
+        "proposal_id": decision.proposal_id,
+        "outcome": decision.outcome,
+        "reviewer": decision.reviewer,
+        "decision_note": decision.decision_note,
+        "observed_version": decision.observed_version,
+        "observed_relationship": decision.observed_relationship,
+        "observed_status": decision.observed_status,
+        "observed_style": decision.observed_style,
+        "applied_relationship": decision.applied_relationship,
+        "applied_status": decision.applied_status,
+        "applied_style": decision.applied_style,
+        "applied_rationale": decision.applied_rationale,
+        "applied_inference": decision.applied_inference,
+        "applied_version": decision.applied_version,
+        "created_at": _timestamp(decision.created_at),
+    }
+
+
+def _proposal_dict(proposal, evidence_refs, edge_version, decision=None):
+    effective_status = decision.outcome if decision else (
+        "pending" if proposal.base_version == edge_version else "stale"
+    )
     return {
         "id": proposal.id,
         "edge_id": proposal.edge_id,
@@ -110,9 +136,9 @@ def _proposal_dict(proposal, evidence_refs, edge_version):
         "inference": proposal.inference,
         "authoring_agent": proposal.authoring_agent,
         "authoring_model": proposal.authoring_model,
-        "effective_status": "pending" if proposal.base_version == edge_version else "stale",
+        "effective_status": effective_status,
         "evidence_refs": evidence_refs,
-        "decision": None,
+        "decision": _decision_dict(decision) if decision else None,
         "created_at": _timestamp(proposal.created_at),
     }
 
@@ -383,6 +409,141 @@ class CorkboardService:
                 references.append(_evidence_ref_dict(reference, self.repository.get_page(page_id)))
             return _proposal_dict(proposal, references, edge.version)
 
+    def decide_edge_revision(
+        self,
+        corkboard_id,
+        edge_id,
+        proposal_id,
+        *,
+        outcome,
+        reviewer,
+        decision_note="",
+        relationship=None,
+        status=None,
+        rationale=None,
+        inference=None,
+    ):
+        if outcome not in {"accepted", "rejected"}:
+            raise ValueError(f"Unsupported decision outcome: {outcome}")
+        reviewer_value = required_text(reviewer, "Reviewer", 200)
+        decision_note_value = optional_text(decision_note, "Decision note", 2000)
+        if outcome == "rejected" and not decision_note_value:
+            raise ValueError("Rejected proposals require a decision note")
+
+        with self.database.session() as session:
+            board = session.get(Corkboard, corkboard_id)
+            if board is None:
+                raise ValueError(f"Unknown Corkboard: {corkboard_id}")
+            proposal = session.get(EdgeRevisionProposal, proposal_id)
+            if proposal is None:
+                raise ValueError(f"Unknown proposal: {proposal_id}")
+            if proposal.edge_id != edge_id:
+                raise ValueError("Proposal does not belong to the edge")
+            existing_decision = session.scalar(
+                select(EdgeRevisionDecision).where(EdgeRevisionDecision.proposal_id == proposal_id)
+            )
+            if existing_decision is not None:
+                raise ValueError("Proposal already has a decision")
+
+            if outcome == "accepted":
+                edge = session.scalar(
+                    select(CorkboardEdge)
+                    .where(
+                        CorkboardEdge.id == edge_id,
+                        CorkboardEdge.corkboard_id == corkboard_id,
+                    )
+                    .with_for_update()
+                )
+            else:
+                edge = session.get(CorkboardEdge, edge_id)
+                if edge is not None and edge.corkboard_id != corkboard_id:
+                    edge = None
+            if edge is None:
+                raise ValueError("Edge does not belong to the Corkboard")
+
+            observed_version = edge.version
+            observed_relationship = edge.relationship
+            observed_status = edge.status
+            observed_style = edge.style
+
+            if outcome == "rejected":
+                decision = EdgeRevisionDecision(
+                    id=new_id("decision"),
+                    proposal_id=proposal.id,
+                    outcome="rejected",
+                    reviewer=reviewer_value,
+                    decision_note=decision_note_value,
+                    observed_version=observed_version,
+                    observed_relationship=observed_relationship,
+                    observed_status=observed_status,
+                    observed_style=observed_style,
+                )
+                session.add(decision)
+                session.flush()
+                return {"edge": _edge_dict(edge), "decision": _decision_dict(decision)}
+
+            if edge.version != proposal.base_version:
+                raise StaleProposalError(
+                    "Edge changed after this proposal; submit a replacement proposal"
+                )
+            relationship_value = (
+                proposal.proposed_relationship
+                if relationship is None
+                else required_text(relationship, "Relationship", 2000)
+            )
+            status_value = proposal.proposed_status if status is None else status
+            style_value = style_for_status(status_value)
+            rationale_value = (
+                proposal.rationale
+                if rationale is None
+                else required_text(rationale, "Rationale")
+            )
+            inference_value = (
+                proposal.inference
+                if inference is None
+                else optional_text(inference, "Inference")
+            )
+            references = session.scalars(
+                select(EdgeEvidenceRef).where(EdgeEvidenceRef.proposal_id == proposal.id)
+            ).all()
+            roles = {reference.role for reference in references}
+            if status_value == "inferred":
+                if "supporting" not in roles:
+                    raise ValueError("Inferred edges require supporting evidence")
+                if not inference_value:
+                    raise ValueError("Inferred edges require explicit inference")
+            elif status_value == "evidenced" and "supporting" not in roles:
+                raise ValueError("Evidenced edges require supporting evidence")
+            elif status_value == "snipped" and not references:
+                raise ValueError("Snipped edges require cited evidence")
+
+            next_version = edge.version + 1
+            decision = EdgeRevisionDecision(
+                id=new_id("decision"),
+                proposal_id=proposal.id,
+                outcome="accepted",
+                reviewer=reviewer_value,
+                decision_note=decision_note_value,
+                observed_version=observed_version,
+                observed_relationship=observed_relationship,
+                observed_status=observed_status,
+                observed_style=observed_style,
+                applied_relationship=relationship_value,
+                applied_status=status_value,
+                applied_style=style_value,
+                applied_rationale=rationale_value,
+                applied_inference=inference_value,
+                applied_version=next_version,
+            )
+            session.add(decision)
+            edge.relationship = relationship_value
+            edge.status = status_value
+            edge.style = style_value
+            edge.version = next_version
+            edge.updated_at = utcnow()
+            session.flush()
+            return {"edge": _edge_dict(edge), "decision": _decision_dict(decision)}
+
     def get_edge_review(self, corkboard_id, edge_id):
         with self.database.session() as session:
             board = session.get(Corkboard, corkboard_id)
@@ -413,18 +574,41 @@ class CorkboardService:
                 references_by_proposal[reference.proposal_id].append(
                     _evidence_ref_dict(reference, self.repository.get_page(reference.page_id))
                 )
+            decisions = (
+                session.scalars(
+                    select(EdgeRevisionDecision)
+                    .where(EdgeRevisionDecision.proposal_id.in_(proposal_ids))
+                    .order_by(EdgeRevisionDecision.created_at, EdgeRevisionDecision.id)
+                ).all()
+                if proposal_ids
+                else []
+            )
+            decisions_by_proposal = {decision.proposal_id: decision for decision in decisions}
+            current_decision = next(
+                (
+                    decision
+                    for decision in decisions
+                    if decision.outcome == "accepted" and decision.applied_version == edge.version
+                ),
+                None,
+            )
             return {
                 "edge": _edge_dict(edge),
-                "current_evidence": [],
+                "current_evidence": (
+                    references_by_proposal[current_decision.proposal_id]
+                    if current_decision
+                    else []
+                ),
                 "proposals": [
                     _proposal_dict(
                         proposal,
                         references_by_proposal[proposal.id],
                         edge.version,
+                        decisions_by_proposal.get(proposal.id),
                     )
                     for proposal in proposals
                 ],
-                "history": [],
+                "history": [_decision_dict(decision) for decision in decisions],
             }
 
     def lookup_entities(self, case_id, query, entity_type=None, limit=20):

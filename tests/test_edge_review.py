@@ -1,10 +1,10 @@
 import pytest
-from sqlalchemy import inspect, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import IntegrityError
 
 from sourcery.corkboard import CorkboardService
-from sourcery.edge_review import normalize_excerpt, style_for_status
-from sourcery.models import CorkboardEdge, EdgeRevisionProposal
+from sourcery.edge_review import StaleProposalError, normalize_excerpt, style_for_status
+from sourcery.models import CorkboardEdge, EdgeRevisionProposal, Finding
 from test_corkboard import _case_with_pages
 
 
@@ -145,3 +145,157 @@ def test_lookup_entities_is_case_local_bounded_and_honest(database):
     assert result["lookup_scope"] == "curated_case_entities"
     assert result["limit"] == 20
     assert result["entities"][0]["name"] == "Transitory framing"
+
+
+def _proposal(
+    service,
+    board,
+    edge,
+    page_id,
+    *,
+    relationship="The report attributed inflation partly to transitory bottlenecks.",
+    proposed_status="evidenced",
+    rationale="The cited Page states the attribution directly.",
+    inference="",
+    evidence_refs=None,
+):
+    if evidence_refs is None:
+        evidence_refs = [{
+            "page_id": page_id,
+            "role": "supporting",
+            "excerpt": "Bottlenecks and other largely transitory factors increased inflation.",
+            "note": "Direct statement of the initial account.",
+        }]
+    return service.propose_edge_revision(
+        corkboard_id=board["id"],
+        edge_id=edge["id"],
+        relationship=relationship,
+        proposed_status=proposed_status,
+        rationale=rationale,
+        inference=inference,
+        evidence_refs=evidence_refs,
+        authoring_agent="Codex",
+        authoring_model="test-model",
+    )
+
+
+def test_reject_then_accept_records_history_without_touching_findings(database):
+    service, _case, board, edge, page_id, _ = _review_fixture(database)
+    with database.session() as session:
+        findings_before = session.scalar(select(func.count()).select_from(Finding))
+    weak = _proposal(
+        service,
+        board,
+        edge,
+        page_id,
+        relationship="The inflation problem was resolved.",
+        proposed_status="hypothesis",
+        rationale="This wording is intentionally weak.",
+        evidence_refs=[],
+    )
+    strong = _proposal(service, board, edge, page_id)
+
+    rejected = service.decide_edge_revision(
+        board["id"],
+        edge["id"],
+        weak["id"],
+        outcome="rejected",
+        reviewer="Jeff",
+        decision_note="The wording exceeds the cited evidence.",
+    )
+    accepted = service.decide_edge_revision(
+        board["id"],
+        edge["id"],
+        strong["id"],
+        outcome="accepted",
+        reviewer="Jeff",
+        decision_note="Directly supported.",
+    )
+    review = service.get_edge_review(board["id"], edge["id"])
+    with database.session() as session:
+        findings_after = session.scalar(select(func.count()).select_from(Finding))
+
+    assert rejected["edge"]["version"] == 1
+    assert rejected["decision"]["outcome"] == "rejected"
+    assert accepted["edge"]["version"] == 2
+    assert accepted["edge"]["status"] == "evidenced"
+    assert accepted["edge"]["style"] == "solid"
+    assert accepted["decision"]["applied_version"] == 2
+    assert review["current_evidence"][0]["role"] == "supporting"
+    assert [item["outcome"] for item in review["history"]] == ["rejected", "accepted"]
+    assert findings_after == findings_before
+
+
+def test_accepting_one_competing_proposal_stales_the_other(database):
+    service, _case, board, edge, page_id, _ = _review_fixture(database)
+    accepted_proposal = _proposal(service, board, edge, page_id, relationship="First supported wording.")
+    competing = _proposal(service, board, edge, page_id, relationship="Competing supported wording.")
+
+    service.decide_edge_revision(
+        board["id"],
+        edge["id"],
+        accepted_proposal["id"],
+        outcome="accepted",
+        reviewer="Jeff",
+        decision_note="Selected.",
+    )
+    review = service.get_edge_review(board["id"], edge["id"])
+    competing_review = next(item for item in review["proposals"] if item["id"] == competing["id"])
+
+    assert competing_review["effective_status"] == "stale"
+    with pytest.raises(
+        StaleProposalError,
+        match="Edge changed after this proposal; submit a replacement proposal",
+    ):
+        service.decide_edge_revision(
+            board["id"],
+            edge["id"],
+            competing["id"],
+            outcome="accepted",
+            reviewer="Jeff",
+            decision_note="Too late.",
+        )
+    reloaded = service.get_edge_review(board["id"], edge["id"])
+    assert reloaded["edge"]["version"] == 2
+    assert [item["outcome"] for item in reloaded["history"]] == ["accepted"]
+
+
+def test_edit_and_accept_preserves_the_immutable_proposal(database):
+    service, _case, board, edge, page_id, _ = _review_fixture(database)
+    proposal = _proposal(
+        service,
+        board,
+        edge,
+        page_id,
+        relationship="Original inferred wording.",
+        proposed_status="inferred",
+        rationale="Original rationale.",
+        inference="Original explicit inference.",
+    )
+    evidence_ids = [reference["id"] for reference in proposal["evidence_refs"]]
+
+    accepted = service.decide_edge_revision(
+        board["id"],
+        edge["id"],
+        proposal["id"],
+        outcome="accepted",
+        reviewer="Jeff",
+        decision_note="Tightened to the direct statement.",
+        relationship="Edited direct wording.",
+        status="evidenced",
+        rationale="Edited rationale.",
+        inference="",
+    )
+    review = service.get_edge_review(board["id"], edge["id"])
+    stored_proposal = review["proposals"][0]
+
+    assert stored_proposal["proposed_relationship"] == "Original inferred wording."
+    assert stored_proposal["proposed_status"] == "inferred"
+    assert stored_proposal["rationale"] == "Original rationale."
+    assert stored_proposal["inference"] == "Original explicit inference."
+    assert accepted["decision"]["applied_relationship"] == "Edited direct wording."
+    assert accepted["decision"]["applied_status"] == "evidenced"
+    assert accepted["decision"]["applied_rationale"] == "Edited rationale."
+    assert accepted["decision"]["applied_inference"] == ""
+    assert review["edge"]["relationship"] == "Edited direct wording."
+    assert [reference["id"] for reference in review["current_evidence"]] == evidence_ids
