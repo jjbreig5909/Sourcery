@@ -117,6 +117,7 @@ dd { margin: 0; }
 .pull-form label span { color: #91afbd; font-weight: 400; }
 .pull-form button { grid-column: 1 / -1; justify-self: start; }
 .current-proof, .proposal-card, .decision-history { margin: 22px 0; padding: 18px; border: 1px solid #45647a; background: #081f33; }
+.current-proof blockquote { color: #d7e3e8; }
 .proposal-card { color: var(--paper-ink); border-color: #d6d1be; background: #f2f0e8; }
 .proposal-card h4 { margin: 0; color: #5f4515; }
 .proposal-card header { display: flex; justify-content: space-between; gap: 16px; }

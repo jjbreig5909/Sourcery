@@ -1,4 +1,5 @@
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -194,3 +195,9 @@ def test_unknown_corkboard_is_not_found(tmp_path):
     )
 
     assert client.get("/corkboard/board_unknown").status_code == 404
+
+
+def test_current_proof_excerpt_has_dark_surface_contrast():
+    css = (Path(__file__).parents[1] / "src/sourcery/static/corkboard.css").read_text()
+
+    assert ".current-proof blockquote { color: #d7e3e8; }" in css
