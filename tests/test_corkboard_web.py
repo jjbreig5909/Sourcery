@@ -47,8 +47,19 @@ class CorkboardServiceFixture:
             "pulls": [
                 {
                     "id": "pull_fixture",
+                    "edge_id": "edge_fixture",
                     "question": "How did later reports revise the framing?",
                     "queries": ["transitory OR bottlenecks"],
+                    "results": [
+                        {
+                            "query": "transitory OR bottlenecks",
+                            "page_id": "page_fixture",
+                            "document_title": "Monetary Policy Report — July 2021",
+                            "page_number": 7,
+                            "lightbox_url": "http://testserver/lightbox/pages/page_fixture",
+                            "match_reason": "PostgreSQL English full-text search",
+                        }
+                    ],
                     "result_page_ids": ["page_fixture"],
                     "status": "completed",
                 }
@@ -77,6 +88,16 @@ def test_corkboard_renders_page_entity_hypothesis_and_pull_receipt(tmp_path):
     assert "This page anchors the Federal Reserve&#39;s initial transitory account." in response.text
     assert "Pull the Thread receipt" in response.text
     assert "transitory OR bottlenecks" in response.text
+    assert 'type="module" src="http://testserver/static/corkboard.js"' in response.text
+    assert 'data-corkboard-id="board_fixture"' in response.text
+    assert 'tabindex="0"' in response.text
+    assert 'data-card-id="card_page"' in response.text
+    assert 'data-edge-id="edge_fixture"' in response.text
+    assert "<svg" in response.text
+    assert "Connect cards" in response.text
+    assert "Pull the Thread" in response.text
+    assert 'href="http://testserver/lightbox/pages/page_fixture"' in response.text
+    assert 'role="status"' in response.text
 
 
 def test_unknown_corkboard_is_not_found(tmp_path):

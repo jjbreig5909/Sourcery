@@ -2,7 +2,7 @@
 
 Sources plus sorcery: a private, agent-first primary-source knowledge engine.
 
-The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder is the M0 implementation: one trustworthy chain from an approved public PDF URL to an immutable Asset, page-addressable text, PostgreSQL full-text search, Librarian MCP tools, an exact-page Lightbox, and a structured Markdown Finding. The post-gate stretch also proves one skeletal Corkboard with a Page, Entity, hypothesis edge, and bounded Pull receipt.
+The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder is the M0 implementation: one trustworthy chain from an approved public PDF URL to an immutable Asset, page-addressable text, PostgreSQL full-text search, Librarian MCP tools, an exact-page Lightbox, and a structured Markdown Finding. The post-gate stretch now includes a small interactive Corkboard: exact Pages can be pinned from Lightbox, cards can be arranged, red-string hypotheses can be drawn, and bounded Pull receipts remain linked to original Pages.
 
 ## M0 topology
 
@@ -89,8 +89,8 @@ Run the real-transport smoke test:
 
 ```bash
 docker compose run --rm sourcery python scripts/mcp-smoke.py
-SOURCERY_CORKBOARD_ID=BOARD_ID \
-  docker compose run --rm sourcery python scripts/mcp-smoke.py
+docker compose run --rm -e SOURCERY_CORKBOARD_ID=BOARD_ID \
+  sourcery python scripts/mcp-smoke.py
 SOURCERY_BASE_URL=http://sourcery:8777 \
   docker compose run --rm sourcery python scripts/verify-first-spell.py
 ```
@@ -105,7 +105,7 @@ docker compose run --rm sourcery alembic check
 docker compose config --quiet
 ```
 
-The suite covers Case persistence, immutable intake and deduplication, rejected-file capture history, page extraction, PostgreSQL FTS/exact search, coverage, Librarian evidence labeling/caps, Lightbox asset authorization, atomic/citation-validated Findings, typed Corkboard validation, bounded Pull receipts, and the visual board.
+The 26-test suite covers Case persistence, immutable intake and deduplication, rejected-file capture history, page extraction, PostgreSQL FTS/exact search, coverage, Librarian evidence labeling/caps, Lightbox asset authorization, atomic/citation-validated Findings, typed/idempotent Corkboard writes, bounded Pull receipts, and progressive interactive markup.
 
 ## Live Jefflix deployment
 
@@ -121,7 +121,18 @@ The LAN-only M0 service is live at `http://192.168.0.136:8777` through the Compo
 
 The box-only `.env` is mode 600. PostgreSQL has no published port, and Sourcery is absent from the public proxy/tunnel. See the runbook for the placement correction and recoverable cache staging snapshot.
 
-The first live Corkboard is [`First red string`](http://192.168.0.136:8777/corkboard/board_27cbe109-16d2-466e-83b4-3807e6037d2f). It pins July 2021 page 7 to the concept `Transitory inflation framing`, labels its only edge `hypothesis`, and preserves one three-query Pull-the-Thread receipt.
+The first live Corkboard is [`First red string`](http://192.168.0.136:8777/corkboard/board_27cbe109-16d2-466e-83b4-3807e6037d2f). It remains the original read-only acceptance receipt. The interactive acceptance surface is [`Interactive acceptance`](http://192.168.0.136:8777/corkboard/board_76df091c-5d8e-40cb-bdb6-6be1c5d96ddc).
+
+## Use the interactive Corkboard
+
+1. Open an exact Page in Lightbox, such as [July 2021 page 7](http://192.168.0.136:8777/lightbox/pages/page_49c68e8d-7b74-4036-918b-4417a4da4ee0?q=bottlenecks).
+2. In `Pin to Corkboard`, choose a board and pin the exact Page. Repeating the action is idempotent.
+3. On the board, drag a card or focus it and use an arrow key; hold Shift to move five coordinate points. Positions persist on release/keyup.
+4. Choose `Connect cards`, select two cards, and state the relationship. Browser-created edges are always red-string `hypothesis` records.
+5. In the matching Proof drawer entry, enter one research question and one to five newline-separated searches, then `Pull the Thread`.
+6. Open any returned Page link to verify its original PDF, hash, acquisition receipt, and extraction record in Lightbox.
+
+The live acceptance board records Page card `card_5b5c117b-eb62-43f3-82bb-1fa3344caa42`, Entity card `card_4a61eda6-c79d-4753-83e2-2bfd7dea0d19`, hypothesis `edge_cef234b9-1b68-4139-b709-c2d2849b334e`, and ten-Page Pull receipt `pull_53d689ab-1e3d-4e0a-b62c-a3db8ea1f42b`. The Finding count remained unchanged during the interaction.
 
 ## Current limitations
 
@@ -130,7 +141,8 @@ The first live Corkboard is [`First red string`](http://192.168.0.136:8777/corkb
 - One page-sized Passage is used for each searchable page.
 - Lightbox relies on the browser's native PDF renderer.
 - Findings can be created but not updated through MCP yet.
-- Corkboard is a read-only visual receipt: there is no drag/drop, entity extraction, aliasing, approval workflow, or edge promotion.
+- Corkboard interaction is intentionally narrow: there is no entity extraction, aliasing, card deletion, note editing, approval workflow, edge editing/deletion, or edge promotion.
+- New boards and Entities still come from Librarian/agent tools; the browser pins Pages to existing boards and manipulates existing cards.
 - Pull the Thread records bounded PostgreSQL searches only; it does not crawl, call a model, synthesize an answer, or change hypothesis status.
 - Jobs, scheduled backups, and automated integrity sweeps remain later work.
 

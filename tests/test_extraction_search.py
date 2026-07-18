@@ -63,7 +63,7 @@ def _ingest_two_page_report(repository, tmp_path):
 
 def test_extraction_preserves_page_boundaries_and_records_lineage(database, tmp_path):
     repository = Repository(database, base_url="http://sourcery.test")
-    _case, intake = _ingest_two_page_report(repository, tmp_path)
+    case, intake = _ingest_two_page_report(repository, tmp_path)
 
     result = PdfExtractor(repository, raw_dir=tmp_path).extract_document(intake.document_id)
     document = repository.get_document(intake.document_id)
@@ -76,6 +76,7 @@ def test_extraction_preserves_page_boundaries_and_records_lineage(database, tmp_
     assert "Housing services inflation" in second["text"]
     assert first["page_number"] == 1
     assert second["page_number"] == 2
+    assert first["case_id"] == case["id"]
     assert document["processing"][0]["tool"] == "pypdf"
     assert document["processing"][0]["outcome"] == "succeeded"
 

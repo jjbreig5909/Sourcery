@@ -10,6 +10,7 @@ from markupsafe import Markup
 
 from sourcery.config import get_settings
 from sourcery.corkboard import CorkboardService
+from sourcery.corkboard_routes import create_corkboard_router
 from sourcery.database import Database
 from sourcery.repository import Repository
 
@@ -36,6 +37,8 @@ def create_app(repository, *, raw_dir, corkboard_service=None):
     raw_root = Path(raw_dir).resolve()
     templates = Jinja2Templates(directory=PACKAGE_DIR / "templates")
     application.mount("/static", StaticFiles(directory=PACKAGE_DIR / "static"), name="static")
+    if corkboard_service is not None:
+        application.include_router(create_corkboard_router(corkboard_service))
 
     @application.get("/healthz")
     def healthz():

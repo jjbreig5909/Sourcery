@@ -381,6 +381,7 @@ class Repository:
             neighbor_map = {number: neighbor_id for neighbor_id, number in neighbors}
             return {
                 "id": page.id,
+                "case_id": document.case_id,
                 "document_id": document.id,
                 "document_title": document.title,
                 "page_number": page.page_number,

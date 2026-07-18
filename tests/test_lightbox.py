@@ -14,6 +14,7 @@ class LightboxRepository:
             return None
         return {
             "id": page_id,
+            "case_id": "case_fixture",
             "document_id": "doc_fixture",
             "document_title": "Monetary Policy Report — July 2024",
             "page_number": 2,
@@ -49,6 +50,10 @@ def test_lightbox_opens_exact_original_page_with_text_and_receipts(tmp_path):
     assert "pypdf 6.14.2" in response.text
     assert "https://www.federalreserve.gov/example.pdf" in response.text
     assert "a" * 64 in response.text
+    assert 'data-pin-page="page_fixture"' in response.text
+    assert 'data-case-id="case_fixture"' in response.text
+    assert "Pin to Corkboard" in response.text
+    assert '/static/lightbox-pin.js' in response.text
 
 
 def test_asset_route_only_serves_database_known_originals(tmp_path):
@@ -61,3 +66,9 @@ def test_asset_route_only_serves_database_known_originals(tmp_path):
     assert known.status_code == 200
     assert known.content == b"%PDF-fixture"
     assert unknown.status_code == 404
+
+
+def test_lightbox_pin_starts_inside_the_visible_board():
+    script = (Path(__file__).parents[1] / "src/sourcery/static/lightbox-pin.js").read_text()
+
+    assert "JSON.stringify({ page_id: pageId, x: 20, y: 36 })" in script
