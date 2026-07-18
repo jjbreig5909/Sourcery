@@ -1,0 +1,544 @@
+import re
+from datetime import timezone
+
+from collections import Counter
+from datetime import datetime, timezone
+
+from sqlalchemy import delete, func, select
+
+from sourcery.ids import new_id
+from sourcery.models import Asset, Capture, Case, Document, Finding, Page, Passage, ProcessingRun, Source
+
+
+def _slugify(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
+def _case_dict(case: Case) -> dict:
+    return {
+        "id": case.id,
+        "slug": case.slug,
+        "name": case.name,
+        "purpose": case.purpose,
+        "research_questions": case.research_questions,
+        "source_policy": case.source_policy,
+        "created_at": case.created_at.astimezone(timezone.utc).isoformat(),
+    }
+
+
+class Repository:
+    def __init__(self, database, *, base_url="http://localhost:8777"):
+        self.database = database
+        self.base_url = base_url.rstrip("/")
+
+    def create_case(self, *, name, purpose, research_questions, source_policy):
+        with self.database.session() as session:
+            slug = _slugify(name)
+            existing = session.scalar(select(Case).where(Case.slug == slug))
+            if existing:
+                return _case_dict(existing)
+            case = Case(
+                id=new_id("case"),
+                slug=slug,
+                name=name,
+                purpose=purpose,
+                research_questions=research_questions,
+                source_policy=source_policy,
+            )
+            session.add(case)
+            session.flush()
+            return _case_dict(case)
+
+    def get_case(self, case_id: str):
+        with self.database.session() as session:
+            case = session.get(Case, case_id)
+            return _case_dict(case) if case else None
+
+    def list_cases(self, *, limit=50):
+        with self.database.session() as session:
+            cases = session.scalars(select(Case).order_by(Case.created_at.desc()).limit(min(max(limit, 1), 50))).all()
+            return [_case_dict(case) for case in cases]
+
+    def create_source(self, *, case_id, name, publisher, source_page_url, source_type="official_repository"):
+        with self.database.session() as session:
+            existing = session.scalar(
+                select(Source).where(Source.case_id == case_id, Source.source_page_url == source_page_url)
+            )
+            if existing:
+                return {
+                    "id": existing.id,
+                    "case_id": existing.case_id,
+                    "name": existing.name,
+                    "publisher": existing.publisher,
+                    "source_type": existing.source_type,
+                    "source_page_url": existing.source_page_url,
+                }
+            source = Source(
+                id=new_id("src"),
+                case_id=case_id,
+                name=name,
+                publisher=publisher,
+                source_type=source_type,
+                source_page_url=source_page_url,
+            )
+            session.add(source)
+            session.flush()
+            return {
+                "id": source.id,
+                "case_id": source.case_id,
+                "name": source.name,
+                "publisher": source.publisher,
+                "source_type": source.source_type,
+                "source_page_url": source.source_page_url,
+            }
+
+    def find_document_by_url(self, case_id: str, url: str):
+        with self.database.session() as session:
+            document = session.scalar(
+                select(Document)
+                .join(Capture, Capture.id == Document.capture_id)
+                .where(Document.case_id == case_id, Capture.url == url, Capture.outcome == "succeeded")
+                .order_by(Document.created_at.desc())
+            )
+            if document is None:
+                return None
+            return {
+                "id": document.id,
+                "title": document.title,
+                "status": document.status,
+                "asset_sha256": document.asset_sha256,
+            }
+
+    def start_capture(self, *, case_id, source_id, url, referrer, collector):
+        with self.database.session() as session:
+            capture = Capture(
+                id=new_id("cap"),
+                case_id=case_id,
+                source_id=source_id,
+                url=url,
+                referrer=referrer,
+                collector=collector,
+            )
+            session.add(capture)
+            session.flush()
+            return capture.id
+
+    def fail_capture(self, capture_id, *, error, http_status=None, response_metadata=None):
+        with self.database.session() as session:
+            capture = session.get(Capture, capture_id)
+            capture.outcome = "failed"
+            capture.error = error
+            capture.http_status = http_status
+            capture.response_metadata = response_metadata or {}
+            capture.completed_at = datetime.now(timezone.utc)
+
+    def complete_capture_with_document(
+        self,
+        *,
+        case_id,
+        source_id,
+        capture_id,
+        sha256,
+        byte_size,
+        media_type,
+        storage_path,
+        title,
+        source_date=None,
+        http_status,
+        response_metadata,
+    ):
+        with self.database.session() as session:
+            asset = session.get(Asset, sha256)
+            deduplicated = asset is not None
+            if asset is None:
+                asset = Asset(
+                    sha256=sha256,
+                    byte_size=byte_size,
+                    media_type=media_type,
+                    storage_path=storage_path,
+                )
+                session.add(asset)
+            capture = session.get(Capture, capture_id)
+            capture.outcome = "succeeded"
+            capture.http_status = http_status
+            capture.response_metadata = response_metadata
+            capture.completed_at = datetime.now(timezone.utc)
+            document = Document(
+                id=new_id("doc"),
+                case_id=case_id,
+                source_id=source_id,
+                capture_id=capture_id,
+                asset_sha256=sha256,
+                title=title,
+                source_date=source_date,
+            )
+            session.add(document)
+            session.flush()
+            return document.id, deduplicated
+
+    def inspect_provenance(self, document_id: str):
+        with self.database.session() as session:
+            document = session.get(Document, document_id)
+            if document is None:
+                return None
+            capture = session.get(Capture, document.capture_id)
+            asset = session.get(Asset, document.asset_sha256)
+            source = session.get(Source, document.source_id) if document.source_id else None
+            return {
+                "document_id": document.id,
+                "capture": {
+                    "id": capture.id,
+                    "url": capture.url,
+                    "referrer": capture.referrer,
+                    "requested_at": capture.requested_at.astimezone(timezone.utc).isoformat(),
+                    "completed_at": capture.completed_at.astimezone(timezone.utc).isoformat(),
+                    "http_status": capture.http_status,
+                    "response_metadata": capture.response_metadata,
+                    "collector": capture.collector,
+                    "outcome": capture.outcome,
+                },
+                "asset": {
+                    "sha256": asset.sha256,
+                    "byte_size": asset.byte_size,
+                    "media_type": asset.media_type,
+                    "storage_path": asset.storage_path,
+                },
+                "source": {
+                    "id": source.id,
+                    "name": source.name,
+                    "publisher": source.publisher,
+                    "source_type": source.source_type,
+                    "source_page_url": source.source_page_url,
+                } if source else None,
+            }
+
+    def capture_outcomes(self, case_id: str):
+        with self.database.session() as session:
+            outcomes = session.scalars(select(Capture.outcome).where(Capture.case_id == case_id)).all()
+            return dict(Counter(outcomes))
+
+    def get_document_asset(self, document_id: str):
+        with self.database.session() as session:
+            row = session.execute(
+                select(Document, Asset)
+                .join(Asset, Asset.sha256 == Document.asset_sha256)
+                .where(Document.id == document_id)
+            ).one_or_none()
+            if row is None:
+                return None
+            document, asset = row
+            return {
+                "document_id": document.id,
+                "case_id": document.case_id,
+                "storage_path": asset.storage_path,
+                "sha256": asset.sha256,
+            }
+
+    def get_asset(self, sha256: str):
+        with self.database.session() as session:
+            asset = session.get(Asset, sha256)
+            if asset is None:
+                return None
+            return {
+                "sha256": asset.sha256,
+                "byte_size": asset.byte_size,
+                "media_type": asset.media_type,
+                "storage_path": asset.storage_path,
+            }
+
+    def store_extraction(self, document_id: str, *, pages, tool, version, configuration, warnings):
+        with self.database.session() as session:
+            document = session.get(Document, document_id)
+            old_page_ids = session.scalars(select(Page.id).where(Page.document_id == document_id)).all()
+            if old_page_ids:
+                session.execute(delete(Passage).where(Passage.document_id == document_id))
+                session.execute(delete(Page).where(Page.document_id == document_id))
+            page_records = []
+            for extracted in pages:
+                page = Page(
+                    id=new_id("page"),
+                    document_id=document_id,
+                    page_number=extracted["page_number"],
+                    source_label=extracted["source_label"],
+                    text=extracted["text"],
+                    extraction_status="searchable" if extracted["text"].strip() else "empty_needs_ocr",
+                    char_count=len(extracted["text"]),
+                )
+                session.add(page)
+                session.flush()
+                if extracted["text"].strip():
+                    session.add(
+                        Passage(
+                            id=new_id("passage"),
+                            page_id=page.id,
+                            document_id=document_id,
+                            case_id=document.case_id,
+                            ordinal=1,
+                            text=extracted["text"],
+                        )
+                    )
+                page_records.append({"id": page.id, "page_number": page.page_number})
+            run = ProcessingRun(
+                id=new_id("run"),
+                document_id=document_id,
+                tool=tool,
+                version=version,
+                configuration=configuration,
+                outcome="succeeded",
+                warnings=warnings,
+                completed_at=datetime.now(timezone.utc),
+            )
+            session.add(run)
+            document.status = "processed"
+            document.page_count = len(pages)
+            return page_records
+
+    def record_processing_failure(self, document_id: str, *, tool, version, error):
+        with self.database.session() as session:
+            document = session.get(Document, document_id)
+            document.status = "processing_failed"
+            session.add(
+                ProcessingRun(
+                    id=new_id("run"),
+                    document_id=document_id,
+                    tool=tool,
+                    version=version,
+                    configuration={},
+                    outcome="failed",
+                    warnings=[error],
+                    completed_at=datetime.now(timezone.utc),
+                )
+            )
+
+    def get_document(self, document_id: str):
+        with self.database.session() as session:
+            document = session.get(Document, document_id)
+            if document is None:
+                return None
+            pages = session.scalars(
+                select(Page).where(Page.document_id == document_id).order_by(Page.page_number)
+            ).all()
+            runs = session.scalars(
+                select(ProcessingRun)
+                .where(ProcessingRun.document_id == document_id)
+                .order_by(ProcessingRun.started_at.desc())
+            ).all()
+            return {
+                "id": document.id,
+                "case_id": document.case_id,
+                "title": document.title,
+                "source_date": document.source_date.isoformat() if document.source_date else None,
+                "status": document.status,
+                "page_count": document.page_count,
+                "asset_sha256": document.asset_sha256,
+                "pages": [
+                    {
+                        "id": page.id,
+                        "page_number": page.page_number,
+                        "source_label": page.source_label,
+                        "extraction_status": page.extraction_status,
+                        "char_count": page.char_count,
+                    }
+                    for page in pages
+                ],
+                "processing": [
+                    {
+                        "id": run.id,
+                        "tool": run.tool,
+                        "version": run.version,
+                        "configuration": run.configuration,
+                        "outcome": run.outcome,
+                        "warnings": run.warnings,
+                    }
+                    for run in runs
+                ],
+            }
+
+    def get_page(self, page_id: str):
+        with self.database.session() as session:
+            row = session.execute(
+                select(Page, Document, Asset, Capture)
+                .join(Document, Document.id == Page.document_id)
+                .join(Asset, Asset.sha256 == Document.asset_sha256)
+                .join(Capture, Capture.id == Document.capture_id)
+                .where(Page.id == page_id)
+            ).one_or_none()
+            if row is None:
+                return None
+            page, document, asset, capture = row
+            neighbors = session.execute(
+                select(Page.id, Page.page_number)
+                .where(
+                    Page.document_id == document.id,
+                    Page.page_number.in_([page.page_number - 1, page.page_number + 1]),
+                )
+            ).all()
+            runs = session.scalars(
+                select(ProcessingRun)
+                .where(ProcessingRun.document_id == document.id)
+                .order_by(ProcessingRun.started_at.desc())
+            ).all()
+            neighbor_map = {number: neighbor_id for neighbor_id, number in neighbors}
+            return {
+                "id": page.id,
+                "document_id": document.id,
+                "document_title": document.title,
+                "page_number": page.page_number,
+                "source_label": page.source_label,
+                "text": page.text,
+                "extraction_status": page.extraction_status,
+                "previous_page_id": neighbor_map.get(page.page_number - 1),
+                "next_page_id": neighbor_map.get(page.page_number + 1),
+                "asset_sha256": asset.sha256,
+                "asset_url": f"{self.base_url}/assets/{asset.sha256}",
+                "lightbox_url": f"{self.base_url}/lightbox/pages/{page.id}",
+                "source_url": capture.url,
+                "acquired_at": capture.completed_at.astimezone(timezone.utc).isoformat(),
+                "processing": [
+                    {
+                        "tool": run.tool,
+                        "version": run.version,
+                        "outcome": run.outcome,
+                        "warnings": run.warnings,
+                    }
+                    for run in runs
+                ],
+            }
+
+    def search(self, *, case_id: str, query: str, limit: int = 20):
+        limit = max(1, min(limit, 50))
+        tsquery = func.websearch_to_tsquery("english", query)
+        rank = func.ts_rank_cd(Passage.search_vector, tsquery)
+        with self.database.session() as session:
+            rows = session.execute(
+                select(Passage, Page, Document, rank.label("rank"))
+                .join(Page, Page.id == Passage.page_id)
+                .join(Document, Document.id == Passage.document_id)
+                .where(Passage.case_id == case_id, Passage.search_vector.op("@@")(tsquery))
+                .order_by(rank.desc(), Document.title, Page.page_number)
+                .limit(limit)
+            ).all()
+            results = [self._passage_result(passage, page, document, float(score), "PostgreSQL English full-text search") for passage, page, document, score in rows]
+            finding_rank = func.ts_rank_cd(Finding.search_vector, tsquery)
+            finding_rows = session.execute(
+                select(Finding, finding_rank.label("rank"))
+                .where(Finding.case_id == case_id, Finding.search_vector.op("@@")(tsquery))
+                .order_by(finding_rank.desc(), Finding.updated_at.desc())
+                .limit(limit)
+            ).all()
+            results.extend(
+                {
+                    "result_type": "finding",
+                    "finding_id": finding.id,
+                    "title": finding.title,
+                    "question": finding.question,
+                    "status": finding.status,
+                    "text": finding.current_assessment[:1200],
+                    "path": finding.path,
+                    "score": float(score),
+                    "match_reason": "PostgreSQL English full-text search over prior Finding",
+                }
+                for finding, score in finding_rows
+            )
+            return sorted(results, key=lambda result: result["score"], reverse=True)[:limit]
+
+    def search_exact(self, *, case_id: str, phrase: str, limit: int = 20):
+        limit = max(1, min(limit, 50))
+        with self.database.session() as session:
+            rows = session.execute(
+                select(Passage, Page, Document)
+                .join(Page, Page.id == Passage.page_id)
+                .join(Document, Document.id == Passage.document_id)
+                .where(Passage.case_id == case_id, func.strpos(func.lower(Passage.text), phrase.lower()) > 0)
+                .order_by(Document.title, Page.page_number)
+                .limit(limit)
+            ).all()
+            return [self._passage_result(passage, page, document, 1.0, "case-insensitive exact phrase") for passage, page, document in rows]
+
+    def _passage_result(self, passage, page, document, score, match_reason):
+        text = passage.text.strip()
+        return {
+            "result_type": "source_passage",
+            "passage_id": passage.id,
+            "page_id": page.id,
+            "document_id": document.id,
+            "document_title": document.title,
+            "page_number": page.page_number,
+            "source_label": page.source_label,
+            "text": text[:1200],
+            "score": score,
+            "match_reason": match_reason,
+            "lightbox_url": f"{self.base_url}/lightbox/pages/{page.id}",
+        }
+
+    def get_passage_context(self, passage_id: str):
+        with self.database.session() as session:
+            passage = session.get(Passage, passage_id)
+            return self.get_page(passage.page_id) if passage else None
+
+    def get_case_coverage(self, case_id: str):
+        with self.database.session() as session:
+            known_documents = session.scalar(select(func.count()).select_from(Document).where(Document.case_id == case_id))
+            processed_documents = session.scalar(
+                select(func.count()).select_from(Document).where(Document.case_id == case_id, Document.status == "processed")
+            )
+            known_pages = session.scalar(
+                select(func.count()).select_from(Page).join(Document).where(Document.case_id == case_id)
+            )
+            searchable_pages = session.scalar(
+                select(func.count()).select_from(Page).join(Document).where(Document.case_id == case_id, Page.char_count > 0)
+            )
+            failed_captures = session.scalar(
+                select(func.count()).select_from(Capture).where(Capture.case_id == case_id, Capture.outcome == "failed")
+            )
+            quarantined = session.scalar(
+                select(func.count()).select_from(Document).where(Document.case_id == case_id, Document.status == "quarantined")
+            )
+            return {
+                "known_documents": known_documents,
+                "acquired_documents": known_documents,
+                "processed_documents": processed_documents,
+                "known_pages": known_pages,
+                "searchable_pages": searchable_pages,
+                "unsearchable_pages": known_pages - searchable_pages,
+                "failed_captures": failed_captures,
+                "quarantined_documents": quarantined,
+                "searchable_percent": round((searchable_pages / known_pages * 100), 1) if known_pages else 0.0,
+            }
+
+    def corpus_stats(self):
+        with self.database.session() as session:
+            return {
+                "cases": session.scalar(select(func.count()).select_from(Case)),
+                "documents": session.scalar(select(func.count()).select_from(Document)),
+                "assets": session.scalar(select(func.count()).select_from(Asset)),
+                "pages": session.scalar(select(func.count()).select_from(Page)),
+                "searchable_pages": session.scalar(select(func.count()).select_from(Page).where(Page.char_count > 0)),
+            }
+
+    def citations_belong_to_case(self, case_id: str, page_ids: list[str]):
+        if not page_ids:
+            return True
+        with self.database.session() as session:
+            count = session.scalar(
+                select(func.count())
+                .select_from(Page)
+                .join(Document)
+                .where(Document.case_id == case_id, Page.id.in_(page_ids))
+            )
+            return count == len(set(page_ids))
+
+    def cache_finding(self, finding):
+        with self.database.session() as session:
+            record = Finding(**finding)
+            session.add(record)
+            session.flush()
+            return {
+                "id": record.id,
+                "case_id": record.case_id,
+                "title": record.title,
+                "status": record.status,
+                "path": record.path,
+                "created_at": record.created_at.astimezone(timezone.utc).isoformat(),
+                "updated_at": record.updated_at.astimezone(timezone.utc).isoformat(),
+            }

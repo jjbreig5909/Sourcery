@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "case": {
+    "name": "Federal Reserve Monetary Policy Reports, 2016–2026",
+    "purpose": "Trace how the Federal Reserve explained the post-pandemic inflation surge and subsequent disinflation in its official reports to Congress.",
+    "research_questions": [
+      "How did the Federal Reserve's explanation of the post-pandemic inflation surge and subsequent disinflation change from 2021 through 2024?"
+    ],
+    "source_policy": {
+      "approved_hosts": [
+        "www.federalreserve.gov"
+      ],
+      "approved_path_prefixes": [
+        "/monetarypolicy/files/",
+        "/publications/files/"
+      ],
+      "redistribution": "Private research; cite public URLs and hashes rather than republishing full reports."
+    }
+  },
+  "source": {
+    "name": "Federal Reserve Monetary Policy Report index",
+    "publisher": "Board of Governors of the Federal Reserve System",
+    "source_type": "official_repository",
+    "source_page_url": "https://www.federalreserve.gov/monetarypolicy/publications/mpr_default.htm"
+  },
+  "documents": [
+    {
+      "title": "Monetary Policy Report — July 2026",
+      "source_date": "2026-07-10",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20260710_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — June 2025",
+      "source_date": "2025-06-20",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20250620_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — February 2025",
+      "source_date": "2025-02-07",
+      "url": "https://www.federalreserve.gov/publications/files/20250207_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — July 2024",
+      "source_date": "2024-07-05",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20240705_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — March 2024",
+      "source_date": "2024-03-01",
+      "url": "https://www.federalreserve.gov/publications/files/20240301_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — June 2023",
+      "source_date": "2023-06-16",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20230616_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — March 2023",
+      "source_date": "2023-03-03",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20230303_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — June 2022",
+      "source_date": "2022-06-17",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20220617_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — February 2022",
+      "source_date": "2022-02-25",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20220225_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — July 2021",
+      "source_date": "2021-07-09",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20210709_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — February 2021",
+      "source_date": "2021-02-19",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20210219_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — June 2020",
+      "source_date": "2020-06-12",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20200612_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — February 2020",
+      "source_date": "2020-02-07",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20200207_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — July 2019",
+      "source_date": "2019-07-05",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20190705_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — February 2019",
+      "source_date": "2019-02-22",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20190222_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — July 2018",
+      "source_date": "2018-07-13",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20180713_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — February 2018",
+      "source_date": "2018-02-23",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20180223_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — July 2017",
+      "source_date": "2017-07-07",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20170707_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — February 2017",
+      "source_date": "2017-02-14",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20170214_mprfullreport.pdf"
+    },
+    {
+      "title": "Monetary Policy Report — February 2016",
+      "source_date": "2016-02-10",
+      "url": "https://www.federalreserve.gov/monetarypolicy/files/20160210_mprfullreport.pdf"
+    }
+  ],
+  "research_fixture": {
+    "question": "How did the Federal Reserve's explanation of the post-pandemic inflation surge and subsequent disinflation change from 2021 through 2024?",
+    "searches": [
+      "supply bottlenecks inflation",
+      "food energy prices Russia invasion Ukraine",
+      "housing services inflation",
+      "supply and demand imbalances"
+    ]
+  }
+}
