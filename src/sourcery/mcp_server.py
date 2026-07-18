@@ -6,17 +6,25 @@ from sourcery.database import Database
 from sourcery.findings import FindingService
 from sourcery.jobs import JobQueue
 from sourcery.librarian import Librarian
+from sourcery.ocr import OcrProfile
 from sourcery.repository import Repository
 
 
 settings = get_settings()
 database = Database(settings.database_url)
 repository = Repository(database, base_url=settings.base_url)
+ocr_profile = OcrProfile(
+    language=settings.ocr_language,
+    timeout_seconds=settings.ocr_timeout_seconds,
+    render_dpi=settings.ocr_render_dpi,
+    min_confidence=settings.ocr_min_confidence,
+)
 librarian = Librarian(
     repository,
     FindingService(repository, findings_dir=settings.findings_dir),
     CorkboardService(database, repository),
     JobQueue(database),
+    ocr_profile,
 )
 
 mcp = FastMCP(
@@ -79,6 +87,12 @@ def get_document(document_id: str) -> dict:
 def get_page(page_id: str) -> dict:
     """Retrieve exact page text, neighbors, original Asset URL, and Lightbox receipt."""
     return librarian.get_page(page_id)
+
+
+@mcp.tool()
+def request_reprocessing(page_id: str, reason: str, force: bool = False) -> dict:
+    """Request controlled OCR reprocessing for one Page; reason is required and force creates a new receipt."""
+    return librarian.request_reprocessing(page_id=page_id, reason=reason, force=force)
 
 
 @mcp.tool()
