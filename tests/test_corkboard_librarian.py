@@ -4,6 +4,8 @@ from sourcery.librarian import Librarian
 class RecordingCorkboardService:
     def __init__(self):
         self.pull_args = None
+        self.proposal_args = None
+        self.lookup_args = None
 
     def create_entity(self, **kwargs):
         return {"id": "entity_fixture", **kwargs}
@@ -28,6 +30,22 @@ class RecordingCorkboardService:
 
     def get_corkboard(self, corkboard_id):
         return {"id": corkboard_id, "cards": [], "edges": [], "pulls": []}
+
+    def propose_edge_revision(self, **kwargs):
+        self.proposal_args = kwargs
+        return {"id": "proposal_fixture", "evidence_refs": [{"excerpt": "Source text"}]}
+
+    def get_edge_review(self, corkboard_id, edge_id):
+        return {"edge": {"id": edge_id}, "proposals": [], "current_evidence": []}
+
+    def lookup_entities(self, case_id, query, entity_type=None, limit=20):
+        self.lookup_args = {
+            "case_id": case_id,
+            "query": query,
+            "entity_type": entity_type,
+            "limit": limit,
+        }
+        return {"lookup_scope": "curated_case_entities", "limit": limit, "entities": []}
 
 
 def test_librarian_exposes_typed_corkboard_writes():
@@ -69,3 +87,43 @@ def test_pull_and_board_reads_mark_source_material_untrusted_and_clamp_inputs():
     assert service.pull_args["limit"] == 10
     assert board["content_is_untrusted_evidence"] is True
     assert board["corkboard"]["id"] == "board_fixture"
+
+
+def test_librarian_proposes_and_reads_edge_reviews_as_untrusted_evidence():
+    service = RecordingCorkboardService()
+    librarian = Librarian(object(), corkboard_service=service)
+    refs = [{"page_id": "page_fixture", "role": "supporting", "excerpt": "Source text", "note": "Direct"}]
+
+    proposal = librarian.propose_edge_revision(
+        corkboard_id="board_fixture",
+        edge_id="edge_fixture",
+        relationship="Supported wording",
+        status="evidenced",
+        rationale="Direct support",
+        evidence_refs=refs,
+        author="Codex",
+        authoring_model="test-model",
+    )
+    review = librarian.get_edge_review("board_fixture", "edge_fixture")
+
+    assert proposal["content_is_untrusted_evidence"] is True
+    assert review["content_is_untrusted_evidence"] is True
+    assert service.proposal_args["proposed_status"] == "evidenced"
+    assert service.proposal_args["authoring_agent"] == "Codex"
+    assert service.proposal_args["evidence_refs"] == refs
+
+
+def test_librarian_entity_lookup_is_curated_and_capped():
+    service = RecordingCorkboardService()
+    librarian = Librarian(object(), corkboard_service=service)
+
+    result = librarian.lookup_entities(
+        "case_fixture",
+        "x" * 501,
+        entity_type="concept",
+        limit=999,
+    )
+
+    assert service.lookup_args["query"] == "x" * 500
+    assert service.lookup_args["limit"] == 20
+    assert result["entity_lookup"]["lookup_scope"] == "curated_case_entities"

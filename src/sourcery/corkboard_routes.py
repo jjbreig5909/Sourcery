@@ -1,5 +1,9 @@
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+
+from sourcery.edge_review import StaleProposalError
 
 
 class PinRequest(BaseModel):
@@ -27,9 +31,21 @@ class PullRequest(BaseModel):
     limit: int = Field(default=5, ge=1, le=10)
 
 
+class DecisionRequest(BaseModel):
+    outcome: Literal["accepted", "rejected"]
+    reviewer: str = Field(min_length=1, max_length=200)
+    decision_note: str = Field(default="", max_length=2000)
+    relationship: str | None = Field(default=None, max_length=2000)
+    status: Literal["hypothesis", "inferred", "evidenced", "snipped"] | None = None
+    rationale: str | None = Field(default=None, max_length=4000)
+    inference: str | None = Field(default=None, max_length=4000)
+
+
 def _call(operation):
     try:
         return operation()
+    except StaleProposalError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except ValueError as error:
         status = 404 if str(error).startswith("Unknown") else 400
         raise HTTPException(status_code=status, detail=str(error)) from error
@@ -87,5 +103,23 @@ def create_corkboard_router(service):
                 )
             )
         }
+
+    @router.post(
+        "/corkboards/{corkboard_id}/edges/{edge_id}/proposals/{proposal_id}/decisions"
+    )
+    def decide(
+        corkboard_id: str,
+        edge_id: str,
+        proposal_id: str,
+        request: DecisionRequest,
+    ):
+        return _call(
+            lambda: service.decide_edge_revision(
+                corkboard_id,
+                edge_id,
+                proposal_id,
+                **request.model_dump(),
+            )
+        )
 
     return router

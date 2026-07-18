@@ -24,6 +24,9 @@ REQUIRED_TOOLS = {
     "connect_cards",
     "pull_thread",
     "get_corkboard",
+    "propose_edge_revision",
+    "get_edge_review",
+    "lookup_entities",
 }
 
 
@@ -58,6 +61,12 @@ async def smoke():
             )
             if coverage.isError or search.isError:
                 raise RuntimeError("A Librarian MCP tool returned an error")
+            entity_lookup = await session.call_tool(
+                "lookup_entities",
+                {"case_id": case["id"], "query": "transitory", "limit": 10},
+            )
+            if entity_lookup.isError:
+                raise RuntimeError("Librarian could not look up curated Case Entities")
             board_result = None
             corkboard_id = os.environ.get("SOURCERY_CORKBOARD_ID")
             if corkboard_id:
@@ -67,16 +76,33 @@ async def smoke():
                 board_payload = json.loads(board.content[0].text)["corkboard"]
                 if board_payload["id"] != corkboard_id:
                     raise RuntimeError("Librarian returned the wrong Corkboard")
-                if not board_payload["edges"] or any(edge["status"] != "hypothesis" for edge in board_payload["edges"]):
-                    raise RuntimeError("Corkboard red strings are not explicitly hypothetical")
+                valid_pairs = {
+                    ("hypothesis", "red_string"),
+                    ("inferred", "dashed"),
+                    ("evidenced", "solid"),
+                    ("snipped", "snipped"),
+                }
+                if not board_payload["edges"] or any(
+                    (edge["status"], edge["style"]) not in valid_pairs
+                    for edge in board_payload["edges"]
+                ):
+                    raise RuntimeError("Corkboard returned an invalid edge state/style pair")
                 if not board_payload["pulls"]:
                     raise RuntimeError("Corkboard has no Pull-the-Thread receipt")
                 board_result = {
                     "id": board_payload["id"],
                     "cards": len(board_payload["cards"]),
-                    "hypothesis_edges": len(board_payload["edges"]),
+                    "edges": len(board_payload["edges"]),
                     "pull_receipts": len(board_payload["pulls"]),
                 }
+            edge_id = os.environ.get("SOURCERY_EDGE_ID")
+            if edge_id and corkboard_id:
+                edge_review = await session.call_tool(
+                    "get_edge_review",
+                    {"corkboard_id": corkboard_id, "edge_id": edge_id},
+                )
+                if edge_review.isError:
+                    raise RuntimeError("Librarian could not retrieve the requested edge review")
             print(json.dumps({
                 "tool_count": len(names),
                 "required_tools_present": sorted(REQUIRED_TOOLS),

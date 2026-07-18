@@ -117,3 +117,39 @@ class Librarian:
 
     def get_corkboard(self, corkboard_id):
         return _evidence("corkboard", self._corkboard().get_corkboard(corkboard_id))
+
+    def propose_edge_revision(
+        self,
+        corkboard_id,
+        edge_id,
+        relationship,
+        status,
+        rationale,
+        evidence_refs,
+        author,
+        inference="",
+        authoring_model=None,
+    ):
+        return _evidence("proposal", self._corkboard().propose_edge_revision(
+            corkboard_id=corkboard_id,
+            edge_id=edge_id,
+            relationship=relationship[:2000],
+            proposed_status=status[:200],
+            rationale=rationale[:4000],
+            evidence_refs=evidence_refs[:50],
+            authoring_agent=author[:200],
+            inference=inference[:4000],
+            authoring_model=authoring_model[:200] if authoring_model else None,
+        ))
+
+    def get_edge_review(self, corkboard_id, edge_id):
+        return _evidence("edge_review", self._corkboard().get_edge_review(corkboard_id, edge_id))
+
+    def lookup_entities(self, case_id, query, entity_type=None, limit=10):
+        payload = self._corkboard().lookup_entities(
+            case_id,
+            query[:500],
+            entity_type=entity_type[:200] if entity_type else None,
+            limit=min(max(limit, 1), 20),
+        )
+        return {"entity_lookup": payload}
