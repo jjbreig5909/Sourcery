@@ -127,7 +127,7 @@ docker compose run --rm sourcery alembic check
 docker compose config --quiet
 ```
 
-The 79-test suite covers the original evidence chain plus approved feed validation, cursor-bounded Federal Register discovery, PostgreSQL lease recovery/retries, idempotent worker dispatch, honest Case Pulse aggregates, and MCP/HTTP/CLI exposure.
+The 81-test suite covers the original evidence chain plus approved feed validation, cursor-bounded Federal Register discovery, PostgreSQL lease recovery/retries, idempotent worker dispatch, complete source-title preservation, Case-scoped integrity verification, honest Case Pulse aggregates, and MCP/HTTP/CLI exposure.
 
 ## Live Jefflix deployment
 
