@@ -265,13 +265,20 @@ class Repository:
             if document is None:
                 raise KeyError(f"Unknown document: {document_id}")
             observed_count = len(pages)
-            if (
-                document.status == "processed"
-                and document.page_count is not None
-                and document.page_count != observed_count
-            ):
+            existing_pages = {
+                page.page_number: page
+                for page in session.scalars(
+                    select(Page).where(Page.document_id == document_id).order_by(Page.page_number)
+                ).all()
+            }
+            if document.page_count is not None and document.page_count != observed_count:
                 raise ExtractionIntegrityError(
                     f"Document {document_id} stored page count {document.page_count} "
+                    f"differs from observed count {observed_count}"
+                )
+            if existing_pages and len(existing_pages) != observed_count:
+                raise ExtractionIntegrityError(
+                    f"Document {document_id} stored Page count {len(existing_pages)} "
                     f"differs from observed count {observed_count}"
                 )
             page_numbers = [item["page_number"] for item in pages]
@@ -279,12 +286,6 @@ class Repository:
                 raise ExtractionIntegrityError(
                     f"Document {document_id} extraction pages are not contiguous from 1"
                 )
-            existing_pages = {
-                page.page_number: page
-                for page in session.scalars(
-                    select(Page).where(Page.document_id == document_id).order_by(Page.page_number)
-                ).all()
-            }
             unexpected_numbers = set(existing_pages) - set(page_numbers)
             if unexpected_numbers:
                 raise ExtractionIntegrityError(

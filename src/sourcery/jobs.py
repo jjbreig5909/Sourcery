@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from collections.abc import Collection
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -394,16 +395,37 @@ class JobQueue:
                 ),
             }
 
-    def claim(self, *, worker_id: str, lease_seconds: int, now: datetime | None = None) -> dict | None:
+    def claim(
+        self,
+        *,
+        worker_id: str,
+        lease_seconds: int,
+        now: datetime | None = None,
+        kinds: Collection[str] | None = None,
+    ) -> dict | None:
         claimed_at = _utc(now)
+        claimed_kinds = tuple(dict.fromkeys(kinds)) if kinds is not None else None
+        if claimed_kinds == ():
+            return None
         with self.database.session() as session:
+            expired_filters = [
+                Job.state == "leased",
+                Job.leased_until < claimed_at,
+                Job.attempts >= Job.max_attempts,
+            ]
+            candidate_filters = [
+                Job.attempts < Job.max_attempts,
+                or_(
+                    and_(Job.state == "queued", Job.available_at <= claimed_at),
+                    and_(Job.state == "leased", Job.leased_until < claimed_at),
+                ),
+            ]
+            if claimed_kinds is not None:
+                expired_filters.append(Job.kind.in_(claimed_kinds))
+                candidate_filters.append(Job.kind.in_(claimed_kinds))
             session.execute(
                 update(Job)
-                .where(
-                    Job.state == "leased",
-                    Job.leased_until < claimed_at,
-                    Job.attempts >= Job.max_attempts,
-                )
+                .where(*expired_filters)
                 .values(
                     state="failed",
                     last_error="Job lease expired after the final allowed attempt",
@@ -416,13 +438,7 @@ class JobQueue:
             )
             candidate = session.scalar(
                 select(Job)
-                .where(
-                    Job.attempts < Job.max_attempts,
-                    or_(
-                        and_(Job.state == "queued", Job.available_at <= claimed_at),
-                        and_(Job.state == "leased", Job.leased_until < claimed_at),
-                    ),
-                )
+                .where(*candidate_filters)
                 .order_by(Job.priority.desc(), Job.available_at, Job.created_at)
                 .with_for_update(skip_locked=True)
                 .limit(1)

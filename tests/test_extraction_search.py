@@ -3,9 +3,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from fpdf import FPDF
+from sqlalchemy import select
 
 from sourcery.extract import PdfExtractor
 from sourcery.intake import IntakeService
+from sourcery.models import Document, Page, Passage, ProcessingRun
 from sourcery.repository import Repository
 
 
@@ -125,6 +127,77 @@ def test_processed_page_count_mismatch_fails_before_writes(database, tmp_path):
     assert after["page_count"] == before["page_count"]
     assert after["pages"] == before["pages"]
     assert len(after["processing"]) == len(before["processing"])
+
+
+def _stored_extraction_state(database, document_id):
+    with database.session() as session:
+        document = session.get(Document, document_id)
+        pages = session.execute(
+            select(
+                Page.id,
+                Page.page_number,
+                Page.source_label,
+                Page.text,
+                Page.native_text,
+                Page.quality_status,
+                Page.quality_signals,
+            )
+            .where(Page.document_id == document_id)
+            .order_by(Page.page_number)
+        ).all()
+        passages = session.execute(
+            select(Passage.id, Passage.page_id, Passage.ordinal, Passage.text)
+            .where(Passage.document_id == document_id)
+            .order_by(Passage.page_id, Passage.ordinal)
+        ).all()
+        runs = session.execute(
+            select(
+                ProcessingRun.id,
+                ProcessingRun.tool,
+                ProcessingRun.outcome,
+                ProcessingRun.warnings,
+            )
+            .where(ProcessingRun.document_id == document_id)
+            .order_by(ProcessingRun.started_at, ProcessingRun.id)
+        ).all()
+        return {
+            "document": (document.status, document.page_count),
+            "pages": [tuple(row) for row in pages],
+            "passages": [tuple(row) for row in passages],
+            "processing_runs": [tuple(row) for row in runs],
+        }
+
+
+def test_failed_reextract_cannot_bypass_stored_page_count_invariant(database, tmp_path):
+    repository = Repository(database, base_url="http://sourcery.test")
+    _case, intake = _ingest_two_page_report(repository, tmp_path)
+    PdfExtractor(repository, raw_dir=tmp_path).extract_document(intake.document_id)
+    repository.record_processing_failure(
+        intake.document_id,
+        tool="pypdf",
+        version="fixture",
+        error="failed re-extraction",
+    )
+    before = _stored_extraction_state(database, intake.document_id)
+
+    with pytest.raises(RuntimeError, match="stored page count 2 differs from observed count 3"):
+        repository.store_extraction(
+            intake.document_id,
+            pages=[{
+                "page_number": number,
+                "source_label": str(number),
+                "native_text": f"Replacement page {number}",
+                "quality_status": "native_searchable",
+                "quality_signals": {"profile": "fixture"},
+                "warnings": [],
+            } for number in (1, 2, 3)],
+            tool="pypdf",
+            version="fixture",
+            configuration={},
+            warnings=[],
+        )
+
+    assert _stored_extraction_state(database, intake.document_id) == before
 
 
 def test_parser_page_count_mismatch_fails_before_storage(database, tmp_path, monkeypatch):

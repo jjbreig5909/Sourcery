@@ -12,6 +12,9 @@ from sourcery.jobs import JobQueue
 from sourcery.repository import Repository
 
 
+SUPPORTED_JOB_KINDS = ("poll_federal_register", "ingest_pdf")
+
+
 class Worker:
     def __init__(
         self,
@@ -37,7 +40,12 @@ class Worker:
 
     def run_once(self, *, now=None) -> dict | None:
         self.queue.schedule_due_feeds(now=now)
-        job = self.queue.claim(worker_id=self.worker_id, lease_seconds=self.lease_seconds, now=now)
+        job = self.queue.claim(
+            worker_id=self.worker_id,
+            lease_seconds=self.lease_seconds,
+            now=now,
+            kinds=SUPPORTED_JOB_KINDS,
+        )
         if job is None:
             return None
         try:

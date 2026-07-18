@@ -1,7 +1,10 @@
 from datetime import date, datetime, timezone
 
+from sqlalchemy import select
+
 from sourcery.federal_register import DiscoveryBatch
 from sourcery.jobs import JobQueue
+from sourcery.models import Job
 from sourcery.repository import Repository
 from sourcery.worker import Worker
 
@@ -257,3 +260,45 @@ def test_worker_records_handler_exception_for_retry(database):
     assert result["state"] == "queued"
     assert result["attempts"] == 1
     assert result["last_error"] == "parser failed"
+
+
+def test_worker_leaves_unsupported_ocr_job_queued_while_processing_supported_work(database):
+    queue = JobQueue(database)
+    queue.enqueue(
+        kind="ocr_page",
+        case_id=None,
+        source_id=None,
+        idempotency_key="ocr:page_pending:profile_fixture",
+        payload={
+            "page_id": "page_pending",
+            "profile_hash": "profile_fixture",
+            "reason": "visible_content_needs_ocr",
+        },
+        priority=90,
+        now=NOW,
+    )
+    queue.enqueue(
+        kind="ingest_pdf",
+        case_id=None,
+        source_id=None,
+        idempotency_key="fixture:supported-after-ocr",
+        payload={"url": "https://example.test/supported.pdf"},
+        priority=50,
+        now=NOW,
+    )
+    worker = _worker(
+        queue,
+        FakeRepository({"id": "doc_supported", "status": "processed"}),
+        FakeIntake(),
+        FakeExtractor(),
+    )
+
+    result = worker.run_once(now=NOW)
+
+    with database.session() as session:
+        ocr_job = session.scalar(select(Job).where(Job.kind == "ocr_page"))
+    assert result["state"] == "succeeded"
+    assert result["kind"] == "ingest_pdf"
+    assert ocr_job.state == "queued"
+    assert ocr_job.attempts == 0
+    assert ocr_job.lease_owner is None
