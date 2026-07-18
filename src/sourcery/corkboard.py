@@ -200,6 +200,9 @@ class CorkboardService:
             return _card_dict(card)
 
     def connect_cards(self, *, corkboard_id, source_card_id, target_card_id, relationship):
+        relationship = relationship.strip()
+        if not relationship:
+            raise ValueError("Relationship is required")
         if source_card_id == target_card_id:
             raise ValueError("Red strings must connect two different cards")
         with self.database.session() as session:
