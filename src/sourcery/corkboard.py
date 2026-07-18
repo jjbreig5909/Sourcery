@@ -13,6 +13,7 @@ from sourcery.models import (
     Entity,
     Page,
     ThreadPull,
+    utcnow,
 )
 
 
@@ -64,7 +65,9 @@ def _edge_dict(edge):
         "relationship": edge.relationship,
         "status": edge.status,
         "style": edge.style,
+        "version": edge.version,
         "created_at": _timestamp(edge.created_at),
+        "updated_at": _timestamp(edge.updated_at),
     }
 
 
@@ -212,6 +215,7 @@ class CorkboardService:
             target = session.get(CorkboardCard, target_card_id)
             if source is None or target is None or source.corkboard_id != corkboard_id or target.corkboard_id != corkboard_id:
                 raise ValueError("Both cards must belong to the same Corkboard")
+            created_at = utcnow()
             edge = CorkboardEdge(
                 id=new_id("edge"),
                 corkboard_id=corkboard_id,
@@ -220,6 +224,8 @@ class CorkboardService:
                 relationship=relationship,
                 status="hypothesis",
                 style="red_string",
+                created_at=created_at,
+                updated_at=created_at,
             )
             session.add(edge)
             session.flush()
