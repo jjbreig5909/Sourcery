@@ -255,14 +255,18 @@ class Repository:
                 session.execute(delete(Page).where(Page.document_id == document_id))
             page_records = []
             for extracted in pages:
+                native_text = extracted["text"]
+                native_searchable = bool(native_text.strip())
                 page = Page(
                     id=new_id("page"),
                     document_id=document_id,
                     page_number=extracted["page_number"],
                     source_label=extracted["source_label"],
-                    text=extracted["text"],
-                    extraction_status="searchable" if extracted["text"].strip() else "empty_needs_ocr",
-                    char_count=len(extracted["text"]),
+                    text=native_text,
+                    native_text=native_text,
+                    search_text_source="native" if native_searchable else "none",
+                    quality_status="native_searchable" if native_searchable else "unclassified",
+                    char_count=len(native_text),
                 )
                 session.add(page)
                 session.flush()
@@ -336,7 +340,8 @@ class Repository:
                         "id": page.id,
                         "page_number": page.page_number,
                         "source_label": page.source_label,
-                        "extraction_status": page.extraction_status,
+                        "quality_status": page.quality_status,
+                        "extraction_status": page.quality_status,
                         "char_count": page.char_count,
                     }
                     for page in pages
@@ -387,7 +392,10 @@ class Repository:
                 "page_number": page.page_number,
                 "source_label": page.source_label,
                 "text": page.text,
-                "extraction_status": page.extraction_status,
+                "native_text": page.native_text,
+                "search_text_source": page.search_text_source,
+                "quality_status": page.quality_status,
+                "extraction_status": page.quality_status,
                 "previous_page_id": neighbor_map.get(page.page_number - 1),
                 "next_page_id": neighbor_map.get(page.page_number + 1),
                 "asset_sha256": asset.sha256,

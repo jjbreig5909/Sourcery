@@ -139,7 +139,9 @@ def _populate_attention_state(database, case, source):
                 page_number=1,
                 source_label="1",
                 text="Searchable evidence",
-                extraction_status="extracted",
+                native_text="Searchable evidence",
+                search_text_source="native",
+                quality_status="native_searchable",
                 char_count=19,
             ),
             Page(
@@ -148,7 +150,7 @@ def _populate_attention_state(database, case, source):
                 page_number=2,
                 source_label="2",
                 text="",
-                extraction_status="empty_needs_ocr",
+                quality_status="unclassified",
                 char_count=0,
             ),
         ])

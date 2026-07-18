@@ -22,6 +22,8 @@ def database():
     admin_engine.dispose()
     database = Database(test_url.render_as_string(hide_password=False))
     Base.metadata.drop_all(database.engine)
+    with database.engine.begin() as connection:
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
     Base.metadata.create_all(database.engine)
     yield database
     Base.metadata.drop_all(database.engine)

@@ -54,7 +54,9 @@ def _case_with_pages(database):
             page_number=7,
             source_label="1",
             text="Bottlenecks and other largely transitory factors increased inflation.",
-            extraction_status="searchable",
+            native_text="Bottlenecks and other largely transitory factors increased inflation.",
+            search_text_source="native",
+            quality_status="native_searchable",
             char_count=68,
         )
         second = Page(
@@ -63,7 +65,9 @@ def _case_with_pages(database):
             page_number=13,
             source_label="2",
             text="Housing services inflation remained elevated as goods markets balanced.",
-            extraction_status="searchable",
+            native_text="Housing services inflation remained elevated as goods markets balanced.",
+            search_text_source="native",
+            quality_status="native_searchable",
             char_count=70,
         )
         session.add_all([source, asset])
