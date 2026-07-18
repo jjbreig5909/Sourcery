@@ -304,7 +304,49 @@ class JobQueue:
                 select(func.count())
                 .select_from(Page)
                 .join(Document)
-                .where(Document.case_id == case_id, Page.char_count > 0)
+                .where(
+                    Document.case_id == case_id,
+                    Page.quality_status.in_(("native_searchable", "ocr_searchable")),
+                )
+            )
+            page_state_counts = dict(
+                session.execute(
+                    select(Page.quality_status, func.count())
+                    .join(Document)
+                    .where(Document.case_id == case_id)
+                    .group_by(Page.quality_status)
+                ).all()
+            )
+            categories = {
+                "unclassified_pages": page_state_counts.get("unclassified", 0),
+                "native_searchable_pages": page_state_counts.get("native_searchable", 0),
+                "ocr_searchable_pages": page_state_counts.get("ocr_searchable", 0),
+                "pending_ocr_pages": page_state_counts.get("ocr_pending", 0),
+                "quarantined_ocr_pages": page_state_counts.get("ocr_quarantined", 0),
+                "failed_ocr_pages": page_state_counts.get("ocr_failed", 0),
+                "blank_pages": page_state_counts.get("blank", 0),
+            }
+            ocr_state_counts = dict(
+                session.execute(
+                    select(Job.state, func.count())
+                    .where(Job.case_id == case_id, Job.kind == "ocr_page")
+                    .group_by(Job.state)
+                ).all()
+            )
+            oldest_ocr_pending = session.scalar(
+                select(func.min(Job.created_at)).where(
+                    Job.case_id == case_id,
+                    Job.kind == "ocr_page",
+                    Job.state == "queued",
+                )
+            )
+            ocr_succeeded_last_hour = session.scalar(
+                select(func.count()).select_from(Job).where(
+                    Job.case_id == case_id,
+                    Job.kind == "ocr_page",
+                    Job.state == "succeeded",
+                    Job.completed_at >= generated_at - timedelta(hours=1),
+                )
             )
             failed_captures = session.scalar(
                 select(func.count())
@@ -330,6 +372,26 @@ class JobQueue:
                 "expired_leases": expired_leases,
                 "waiting_to_retry": waiting_to_retry,
             }
+            ocr_jobs = {
+                "queued": ocr_state_counts.get("queued", 0),
+                "leased": ocr_state_counts.get("leased", 0),
+                "retrying": session.scalar(
+                    select(func.count()).select_from(Job).where(
+                        Job.case_id == case_id,
+                        Job.kind == "ocr_page",
+                        Job.state == "queued",
+                        Job.attempts > 0,
+                    )
+                ),
+                "failed": ocr_state_counts.get("failed", 0),
+                "succeeded": ocr_state_counts.get("succeeded", 0),
+                "oldest_pending_age_seconds": (
+                    max(0.0, (generated_at - oldest_ocr_pending).total_seconds())
+                    if oldest_ocr_pending is not None else None
+                ),
+                "succeeded_last_hour": ocr_succeeded_last_hour,
+                "quarantined_pages": categories["quarantined_ocr_pages"],
+            }
             coverage = {
                 "known_documents": known_documents,
                 "acquired_documents": known_documents,
@@ -341,6 +403,7 @@ class JobQueue:
                 "incomplete_captures": incomplete_captures,
                 "quarantined_documents": quarantined_documents,
                 "searchable_percent": round((searchable_pages / known_pages * 100), 1) if known_pages else 0.0,
+                **categories,
             }
             reasons = []
             if jobs["failed"]:
@@ -357,8 +420,27 @@ class JobQueue:
                 )
             if quarantined_documents:
                 reasons.append(_count_phrase(quarantined_documents, "document is quarantined", "documents are quarantined"))
+            if categories["pending_ocr_pages"]:
+                reasons.append(_count_phrase(categories["pending_ocr_pages"], "page is pending OCR", "pages are pending OCR"))
+            if categories["quarantined_ocr_pages"]:
+                reasons.append(_count_phrase(categories["quarantined_ocr_pages"], "page has quarantined OCR", "pages have quarantined OCR"))
+            if categories["failed_ocr_pages"]:
+                reasons.append(_count_phrase(categories["failed_ocr_pages"], "page failed OCR", "pages failed OCR"))
+            if categories["unclassified_pages"]:
+                reasons.append(_count_phrase(categories["unclassified_pages"], "page is unclassified", "pages are unclassified"))
+            qualification = (
+                f"Search covers {searchable_pages} of {known_pages} known pages; "
+                f"{unsearchable_pages} pages are currently outside search."
+            )
             if unsearchable_pages:
-                reasons.append(_count_phrase(unsearchable_pages, "page is not searchable", "pages are not searchable"))
+                qualification += (
+                    f" {categories['pending_ocr_pages']} pending OCR pages, "
+                    f"{categories['quarantined_ocr_pages']} quarantined OCR pages, "
+                    f"{categories['failed_ocr_pages']} failed OCR pages, "
+                    f"{categories['unclassified_pages']} unclassified pages, and "
+                    f"{categories['blank_pages']} blank "
+                    f"{'page is' if categories['blank_pages'] == 1 else 'pages are'} intentionally outside search."
+                )
             return {
                 "case_id": case.id,
                 "case_name": case.name,
@@ -376,6 +458,7 @@ class JobQueue:
                     for feed in feed_rows
                 ],
                 "jobs": jobs,
+                "ocr_jobs": ocr_jobs,
                 "coverage": coverage,
                 "recent_failures": [
                     {
@@ -389,10 +472,7 @@ class JobQueue:
                 ],
                 "attention_required": bool(reasons),
                 "attention_reasons": reasons,
-                "coverage_qualification": (
-                    f"Search covers {searchable_pages} of {known_pages} known pages; "
-                    f"{unsearchable_pages} pages are currently outside search."
-                ),
+                "coverage_qualification": qualification,
             }
 
     def claim(

@@ -3,11 +3,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from fpdf import FPDF
-from sqlalchemy import select
+from decimal import Decimal
+
+from sqlalchemy import select, text
 
 from sourcery.extract import PdfExtractor
 from sourcery.intake import IntakeService
-from sourcery.models import Document, Page, Passage, ProcessingRun
+from sourcery.models import Asset, Capture, Document, Page, Passage, ProcessingRun
 from sourcery.repository import Repository
 
 
@@ -248,4 +250,90 @@ def test_postgres_fts_exact_search_and_coverage_resolve_to_pages(database, tmp_p
         "failed_captures": 0,
         "quarantined_documents": 0,
         "searchable_percent": 100.0,
+        "unclassified_pages": 0,
+        "native_searchable_pages": 2,
+        "ocr_searchable_pages": 0,
+        "pending_ocr_pages": 0,
+        "quarantined_ocr_pages": 0,
+        "failed_ocr_pages": 0,
+        "blank_pages": 0,
     }
+
+
+def test_search_falls_back_to_trigram_for_an_ocr_transcription_error(database):
+    repository = Repository(database, base_url="http://sourcery.test")
+    case = repository.create_case(
+        name="OCR trigram fixture",
+        purpose="Prove OCR typo recovery stays page-addressable.",
+        research_questions=[],
+        source_policy={},
+    )
+    source = repository.create_source(
+        case_id=case["id"],
+        name="OCR source",
+        publisher="Test publisher",
+        source_page_url="https://example.test/ocr",
+    )
+    with database.session() as session:
+        capture = Capture(
+            id="capture_ocr_trigram",
+            case_id=case["id"],
+            source_id=source["id"],
+            url="https://example.test/ocr.pdf",
+            collector="test",
+            outcome="succeeded",
+        )
+        asset = Asset(
+            sha256="b" * 64,
+            byte_size=1,
+            media_type="application/pdf",
+            storage_path="sha256/bb/cc/ocr-trigram.pdf",
+        )
+        document = Document(
+            id="document_ocr_trigram",
+            case_id=case["id"],
+            source_id=source["id"],
+            capture_id=capture.id,
+            asset_sha256=asset.sha256,
+            title="OCR trigram fixture",
+            status="processed",
+            page_count=1,
+        )
+        page = Page(
+            id="page_ocr_trigram",
+            document_id=document.id,
+            page_number=1,
+            source_label="1",
+            text="Reprovision frontier evidence is readable from this archival scan.",
+            ocr_text="Reprovision frontier evidence is readable from this archival scan.",
+            search_text_source="ocr",
+            quality_status="ocr_searchable",
+            ocr_confidence=Decimal("91.1"),
+            char_count=64,
+        )
+        passage = Passage(
+            id="passage_ocr_trigram",
+            page_id=page.id,
+            document_id=document.id,
+            case_id=case["id"],
+            ordinal=1,
+            text=page.text,
+        )
+        session.add_all((capture, asset, document, page, passage))
+
+    results = repository.search(case_id=case["id"], query="reprovison frontier", limit=5)
+
+    assert results[0]["page_id"] == "page_ocr_trigram"
+    assert results[0]["match_reason"] == "PostgreSQL trigram word similarity fallback"
+    assert results[0]["text_source"] == "ocr"
+    assert results[0]["ocr_confidence"] == 91.1
+    assert results[0]["quality_status"] == "ocr_searchable"
+    assert results[0]["warning_codes"] == []
+
+    with database.engine.connect() as connection:
+        connection.execute(text("SET enable_seqscan = off"))
+        plan = "\n".join(connection.execute(text(
+            "EXPLAIN (COSTS OFF) SELECT id FROM passages "
+            "WHERE 'reprovison frontier' <% text"
+        )).scalars())
+    assert "ix_passages_text_trgm" in plan

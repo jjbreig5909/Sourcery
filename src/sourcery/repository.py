@@ -2,7 +2,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 import re
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, literal, select, text
 
 from sourcery.ids import new_id
 from sourcery.jobs import LeaseLost, _job_dict
@@ -810,18 +810,57 @@ class Repository:
 
     def search(self, *, case_id: str, query: str, limit: int = 20):
         limit = max(1, min(limit, 50))
-        tsquery = func.websearch_to_tsquery("english", query)
+        normalized_query = " ".join(query.split())
+        tsquery = func.websearch_to_tsquery("english", normalized_query)
         rank = func.ts_rank_cd(Passage.search_vector, tsquery)
+        search_statuses = ("native_searchable", "ocr_searchable")
         with self.database.session() as session:
             rows = session.execute(
                 select(Passage, Page, Document, rank.label("rank"))
                 .join(Page, Page.id == Passage.page_id)
                 .join(Document, Document.id == Passage.document_id)
-                .where(Passage.case_id == case_id, Passage.search_vector.op("@@")(tsquery))
+                .where(
+                    Passage.case_id == case_id,
+                    Page.quality_status.in_(search_statuses),
+                    Passage.search_vector.op("@@")(tsquery),
+                )
                 .order_by(rank.desc(), Document.title, Page.page_number)
                 .limit(limit)
             ).all()
-            results = [self._passage_result(passage, page, document, float(score), "PostgreSQL English full-text search") for passage, page, document, score in rows]
+            source_rows = [
+                self._passage_result(
+                    session, passage, page, document, float(score), "PostgreSQL English full-text search"
+                )
+                for passage, page, document, score in rows
+            ]
+            if len(source_rows) < limit and len(normalized_query) >= 4:
+                session.execute(text("SET LOCAL pg_trgm.word_similarity_threshold = 0.30"))
+                similarity = func.word_similarity(normalized_query, Passage.text)
+                fallback = select(Passage, Page, Document, similarity.label("similarity")) \
+                    .join(Page, Page.id == Passage.page_id) \
+                    .join(Document, Document.id == Passage.document_id) \
+                    .where(
+                        Passage.case_id == case_id,
+                        Page.quality_status.in_(search_statuses),
+                        literal(normalized_query).op("<%")(Passage.text),
+                    )
+                passage_ids = [row[0].id for row in rows]
+                if passage_ids:
+                    fallback = fallback.where(Passage.id.not_in(passage_ids))
+                fallback_rows = session.execute(
+                    fallback.order_by(similarity.desc(), Document.title, Page.page_number).limit(limit - len(source_rows))
+                ).all()
+                source_rows.extend(
+                    self._passage_result(
+                        session,
+                        passage,
+                        page,
+                        document,
+                        float(score),
+                        "PostgreSQL trigram word similarity fallback",
+                    )
+                    for passage, page, document, score in fallback_rows
+                )
             finding_rank = func.ts_rank_cd(Finding.search_vector, tsquery)
             finding_rows = session.execute(
                 select(Finding, finding_rank.label("rank"))
@@ -829,7 +868,7 @@ class Repository:
                 .order_by(finding_rank.desc(), Finding.updated_at.desc())
                 .limit(limit)
             ).all()
-            results.extend(
+            finding_results = [
                 {
                     "result_type": "finding",
                     "finding_id": finding.id,
@@ -842,8 +881,8 @@ class Repository:
                     "match_reason": "PostgreSQL English full-text search over prior Finding",
                 }
                 for finding, score in finding_rows
-            )
-            return sorted(results, key=lambda result: result["score"], reverse=True)[:limit]
+            ]
+            return (source_rows + finding_results)[:limit]
 
     def search_exact(self, *, case_id: str, phrase: str, limit: int = 20):
         limit = max(1, min(limit, 50))
@@ -852,13 +891,33 @@ class Repository:
                 select(Passage, Page, Document)
                 .join(Page, Page.id == Passage.page_id)
                 .join(Document, Document.id == Passage.document_id)
-                .where(Passage.case_id == case_id, func.strpos(func.lower(Passage.text), phrase.lower()) > 0)
+                .where(
+                    Passage.case_id == case_id,
+                    Page.quality_status.in_(("native_searchable", "ocr_searchable")),
+                    func.strpos(func.lower(Passage.text), phrase.lower()) > 0,
+                )
                 .order_by(Document.title, Page.page_number)
                 .limit(limit)
             ).all()
-            return [self._passage_result(passage, page, document, 1.0, "case-insensitive exact phrase") for passage, page, document in rows]
+            return [
+                self._passage_result(session, passage, page, document, 1.0, "case-insensitive exact phrase")
+                for passage, page, document in rows
+            ]
 
-    def _passage_result(self, passage, page, document, score, match_reason):
+    @staticmethod
+    def _page_warning_codes(session, page: Page) -> list[str]:
+        warnings = session.scalar(
+            select(ProcessingRun.warnings)
+            .where(ProcessingRun.page_id == page.id)
+            .order_by(ProcessingRun.completed_at.desc(), ProcessingRun.started_at.desc())
+            .limit(1)
+        ) or []
+        terminal_warning = page.quality_signals.get("ocr_terminal_warning")
+        if terminal_warning:
+            warnings = [*warnings, terminal_warning]
+        return list(dict.fromkeys(code for code in warnings if code in OCR_WARNING_CODES))
+
+    def _passage_result(self, session, passage, page, document, score, match_reason):
         text = passage.text.strip()
         return {
             "result_type": "source_passage",
@@ -871,6 +930,10 @@ class Repository:
             "text": text[:1200],
             "score": score,
             "match_reason": match_reason,
+            "text_source": page.search_text_source,
+            "ocr_confidence": float(page.ocr_confidence) if page.ocr_confidence is not None else None,
+            "quality_status": page.quality_status,
+            "warning_codes": self._page_warning_codes(session, page),
             "lightbox_url": f"{self.base_url}/lightbox/pages/{page.id}",
         }
 
@@ -888,9 +951,24 @@ class Repository:
             known_pages = session.scalar(
                 select(func.count()).select_from(Page).join(Document).where(Document.case_id == case_id)
             )
-            searchable_pages = session.scalar(
-                select(func.count()).select_from(Page).join(Document).where(Document.case_id == case_id, Page.char_count > 0)
+            status_counts = dict(
+                session.execute(
+                    select(Page.quality_status, func.count())
+                    .join(Document)
+                    .where(Document.case_id == case_id)
+                    .group_by(Page.quality_status)
+                ).all()
             )
+            categories = {
+                "unclassified_pages": status_counts.get("unclassified", 0),
+                "native_searchable_pages": status_counts.get("native_searchable", 0),
+                "ocr_searchable_pages": status_counts.get("ocr_searchable", 0),
+                "pending_ocr_pages": status_counts.get("ocr_pending", 0),
+                "quarantined_ocr_pages": status_counts.get("ocr_quarantined", 0),
+                "failed_ocr_pages": status_counts.get("ocr_failed", 0),
+                "blank_pages": status_counts.get("blank", 0),
+            }
+            searchable_pages = categories["native_searchable_pages"] + categories["ocr_searchable_pages"]
             failed_captures = session.scalar(
                 select(func.count()).select_from(Capture).where(Capture.case_id == case_id, Capture.outcome == "failed")
             )
@@ -907,6 +985,7 @@ class Repository:
                 "failed_captures": failed_captures,
                 "quarantined_documents": quarantined,
                 "searchable_percent": round((searchable_pages / known_pages * 100), 1) if known_pages else 0.0,
+                **categories,
             }
 
     def list_case_assets(self, case_id: str):
