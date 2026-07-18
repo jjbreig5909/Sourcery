@@ -4,7 +4,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from sourcery.ids import new_id
-from sourcery.models import Job, SourceFeed
+from sourcery.models import Job, Source, SourceFeed
 
 
 class LeaseLost(RuntimeError):
@@ -133,6 +133,104 @@ class JobQueue:
             session.add(feed)
             session.flush()
             return _feed_dict(feed, created=True)
+
+    def get_feed(self, feed_id: str) -> dict | None:
+        with self.database.session() as session:
+            row = session.execute(
+                select(SourceFeed, Source)
+                .join(Source, Source.id == SourceFeed.source_id)
+                .where(SourceFeed.id == feed_id)
+            ).one_or_none()
+            if row is None:
+                return None
+            feed, source = row
+            return {
+                **_feed_dict(feed, created=False),
+                "case_id": source.case_id,
+            }
+
+    def schedule_due_feeds(self, *, now: datetime | None = None) -> int:
+        scheduled_at = _utc(now)
+        created = 0
+        with self.database.session() as session:
+            rows = session.execute(
+                select(SourceFeed, Source)
+                .join(Source, Source.id == SourceFeed.source_id)
+                .where(SourceFeed.enabled.is_(True), SourceFeed.next_poll_at <= scheduled_at)
+                .order_by(SourceFeed.next_poll_at, SourceFeed.id)
+                .with_for_update(of=SourceFeed, skip_locked=True)
+            ).all()
+            for feed, source in rows:
+                slot = feed.next_poll_at
+                inserted_id = session.scalar(
+                    insert(Job)
+                    .values(
+                        id=new_id("job"),
+                        case_id=source.case_id,
+                        source_id=source.id,
+                        kind=f"poll_{feed.connector}",
+                        idempotency_key=f"poll:{feed.id}:{slot.astimezone(timezone.utc).isoformat()}",
+                        payload={"feed_id": feed.id},
+                        priority=100,
+                        max_attempts=4,
+                        available_at=scheduled_at,
+                        created_at=scheduled_at,
+                        updated_at=scheduled_at,
+                    )
+                    .on_conflict_do_nothing(index_elements=[Job.idempotency_key])
+                    .returning(Job.id)
+                )
+                created += int(inserted_id is not None)
+                while feed.next_poll_at <= scheduled_at:
+                    feed.next_poll_at += timedelta(seconds=feed.poll_interval_seconds)
+                feed.updated_at = scheduled_at
+        return created
+
+    def enqueue_many(self, jobs: list[dict], *, now: datetime | None = None) -> int:
+        created_at = _utc(now)
+        created = 0
+        with self.database.session() as session:
+            for item in jobs:
+                inserted_id = session.scalar(
+                    insert(Job)
+                    .values(
+                        id=new_id("job"),
+                        case_id=item.get("case_id"),
+                        source_id=item.get("source_id"),
+                        kind=item["kind"],
+                        idempotency_key=item["idempotency_key"],
+                        payload=item["payload"],
+                        priority=item.get("priority", 0),
+                        max_attempts=item.get("max_attempts", 3),
+                        available_at=item.get("available_at", created_at),
+                        created_at=created_at,
+                        updated_at=created_at,
+                    )
+                    .on_conflict_do_nothing(index_elements=[Job.idempotency_key])
+                    .returning(Job.id)
+                )
+                created += int(inserted_id is not None)
+        return created
+
+    def record_feed_poll(
+        self,
+        feed_id: str,
+        *,
+        error: str | None = None,
+        now: datetime | None = None,
+    ) -> dict:
+        polled_at = _utc(now)
+        with self.database.session() as session:
+            feed = session.get(SourceFeed, feed_id)
+            if feed is None:
+                raise KeyError(f"Unknown feed: {feed_id}")
+            feed.last_polled_at = polled_at
+            feed.last_error = error[:8000] if error else None
+            if error is None:
+                feed.last_succeeded_at = polled_at
+            feed.updated_at = polled_at
+            session.flush()
+            return _feed_dict(feed, created=False)
 
     def claim(self, *, worker_id: str, lease_seconds: int, now: datetime | None = None) -> dict | None:
         claimed_at = _utc(now)

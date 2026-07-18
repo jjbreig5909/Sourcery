@@ -13,6 +13,7 @@ from sourcery.intake import IntakeService
 from sourcery.jobs import JobQueue
 from sourcery.manifests import load_manifest
 from sourcery.repository import Repository
+from sourcery.worker import build_worker
 
 
 def ingest_manifest(path, *, repository, intake, extractor):
@@ -74,6 +75,8 @@ def _parser():
     ingest.add_argument("path", type=Path)
     feed = commands.add_parser("configure-feed", help="Configure one checked-in approved source feed")
     feed.add_argument("path", type=Path)
+    worker = commands.add_parser("worker", help="Run the durable Docarr/Papermill worker")
+    worker.add_argument("--once", action="store_true", help="Process at most one ready job")
     search = commands.add_parser("search", help="Search one Case")
     search.add_argument("case_id")
     search.add_argument("query")
@@ -94,6 +97,12 @@ def main():
         result = ingest_manifest(args.path, repository=repository, intake=intake, extractor=extractor)
     elif args.command == "configure-feed":
         result = configure_feed(args.path, repository=repository, queue=JobQueue(repository.database))
+    elif args.command == "worker":
+        worker = build_worker(_settings)
+        if not args.once:
+            worker.run_forever()
+            return
+        result = worker.run_once()
     elif args.command == "search":
         if args.exact:
             result = repository.search_exact(case_id=args.case_id, phrase=args.query, limit=args.limit)

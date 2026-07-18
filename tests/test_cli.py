@@ -81,3 +81,10 @@ def test_configure_feed_cli_command_is_available():
 
     assert args.command == "configure-feed"
     assert str(args.path) == "cases/federal-register-2025/seed.json"
+
+
+def test_worker_cli_supports_one_job_mode():
+    args = _parser().parse_args(["worker", "--once"])
+
+    assert args.command == "worker"
+    assert args.once is True
