@@ -10,22 +10,26 @@ from sourcery.intake import IntakeRejected, IntakeService
 from sourcery.repository import Repository
 
 
-def _pdf_bytes() -> bytes:
+def _pdf_bytes(text="Immutable evidence from page one") -> bytes:
     pdf = FPDF()
     pdf.add_page()
     pdf.set_font("Helvetica", size=12)
-    pdf.cell(text="Immutable evidence from page one")
+    pdf.cell(text=text)
     return bytes(pdf.output())
 
 
 @pytest.fixture
 def evidence_server():
     pdf = _pdf_bytes()
+    other_pdf = _pdf_bytes("Evidence belonging to another Case")
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/report.pdf":
                 body = pdf
+                content_type = "application/pdf"
+            elif self.path == "/other.pdf":
+                body = other_pdf
                 content_type = "application/pdf"
             else:
                 body = b"not a pdf"
@@ -114,6 +118,41 @@ def test_source_title_is_preserved_when_it_exceeds_legacy_varchar_limit(database
     )
 
     assert repository.get_document(result.document_id)["title"] == source_title
+
+
+def test_case_asset_listing_excludes_other_cases(database, tmp_path, evidence_server):
+    base_url, _pdf = evidence_server
+    repository = Repository(database)
+    first_case, first_source = _case_and_source(repository)
+    first = IntakeService(repository, raw_dir=tmp_path, max_download_bytes=1_000_000).ingest_url(
+        case_id=first_case["id"],
+        source_id=first_source["id"],
+        url=f"{base_url}/report.pdf",
+        title="First Case evidence",
+    )
+    second_case = repository.create_case(
+        name="Other Case",
+        purpose="Prove verification scoping.",
+        research_questions=[],
+        source_policy={"approved_hosts": ["0.0.0.0"]},
+    )
+    second_source = repository.create_source(
+        case_id=second_case["id"],
+        name="Other source",
+        publisher="Test publisher",
+        source_page_url="https://example.test/other",
+    )
+    second = IntakeService(repository, raw_dir=tmp_path, max_download_bytes=1_000_000).ingest_url(
+        case_id=second_case["id"],
+        source_id=second_source["id"],
+        url=f"{base_url}/other.pdf",
+        title="Other Case evidence",
+    )
+
+    assets = repository.list_case_assets(first_case["id"])
+
+    assert [asset["sha256"] for asset in assets] == [first.asset_sha256]
+    assert second.asset_sha256 != first.asset_sha256
 
 
 def test_non_pdf_is_rejected_and_capture_failure_is_preserved(database, tmp_path, evidence_server):

@@ -26,7 +26,7 @@ def verify():
     assert coverage["failed_captures"] == 0
     assert coverage["searchable_pages"] > 0
 
-    assets = sorted(settings.raw_dir.glob("sha256/*/*/*.pdf"))
+    assets = [settings.raw_dir / asset["storage_path"] for asset in repository.list_case_assets(case["id"])]
     assert len(assets) == 20
     for asset in assets:
         assert hashlib.sha256(asset.read_bytes()).hexdigest() == asset.stem
