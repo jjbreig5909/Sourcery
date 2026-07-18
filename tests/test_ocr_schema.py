@@ -140,11 +140,34 @@ def test_page_quality_status_constraint_allows_exactly_seven_states(database):
     )
 
 
-def _migration_database_url() -> tuple[str, str]:
+def _migration_database_url(purpose: str = "migration") -> tuple[str, str]:
     application_url = make_url(os.environ["SOURCERY_TEST_DATABASE_URL"])
-    database_name = f"sourcery_ocr_migration_{os.getpid()}_test"
+    database_name = f"sourcery_ocr_{purpose}_{os.getpid()}_test"
     assert database_name.endswith("_test")
     return application_url.set(database=database_name).render_as_string(hide_password=False), database_name
+
+
+@pytest.fixture
+def blank_database(monkeypatch):
+    database_url, database_name = _migration_database_url("bootstrap")
+    test_url = make_url(database_url)
+    admin_engine = create_engine(test_url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    with admin_engine.connect() as connection:
+        connection.exec_driver_sql(f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)')
+        connection.exec_driver_sql(f'CREATE DATABASE "{database_name}"')
+
+    engine = create_engine(database_url)
+    monkeypatch.setenv("SOURCERY_DATABASE_URL", database_url)
+    get_settings.cache_clear()
+    config = Config("alembic.ini")
+    try:
+        yield engine, config
+    finally:
+        engine.dispose()
+        with admin_engine.connect() as connection:
+            connection.exec_driver_sql(f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)')
+        admin_engine.dispose()
+        get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -213,6 +236,32 @@ def m0_database(monkeypatch):
             connection.exec_driver_sql(f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)')
         admin_engine.dispose()
         get_settings.cache_clear()
+
+
+def test_blank_database_upgrades_to_head_and_enables_pg_trgm(blank_database):
+    engine, config = blank_database
+
+    command.upgrade(config, "head")
+
+    with engine.connect() as connection:
+        revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
+        extension_exists = connection.scalar(
+            text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm')")
+        )
+        trigram_index_exists = connection.scalar(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM pg_indexes "
+                "WHERE schemaname = current_schema() AND indexname = 'ix_passages_text_trgm')"
+            )
+        )
+
+    assert revision == "0007_selective_ocr"
+    assert extension_exists is True
+    assert trigram_index_exists is True
+
+
+def test_alembic_config_uses_supported_os_path_separator():
+    assert Config("alembic.ini").get_main_option("path_separator") == "os"
 
 
 def test_migration_backfills_native_projection_and_trigram_index(m0_database):
