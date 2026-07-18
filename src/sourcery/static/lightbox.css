@@ -53,12 +53,31 @@ mark { padding: 0 0.08em; background: #ffd88a; color: inherit; }
 .provenance dt { color: #526476; font-size: 0.76rem; }
 .provenance dd { margin: 0; overflow-wrap: anywhere; font-size: 0.82rem; }
 .warning { margin-top: 16px; padding: 12px; border-left: 4px solid var(--signal-amber); background: white; }
+.corkboard-pin { margin-top: 28px; padding: 20px; border: 1px solid var(--rule); background: #e7edf2; }
+.corkboard-pin .eyebrow { margin: 0 0 5px; }
+.corkboard-pin h2 { margin: 0; color: var(--archive-blue); font-family: Charter, Georgia, serif; font-size: 1.35rem; }
+.corkboard-pin__intro { margin: 8px 0 18px; color: #40566d; font-size: 0.86rem; line-height: 1.5; }
+.corkboard-pin__controls { display: grid; grid-template-columns: 1fr auto; gap: 7px 10px; align-items: end; }
+.corkboard-pin__controls label { grid-column: 1 / -1; color: #40566d; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.corkboard-pin select,
+.corkboard-pin button { min-height: 42px; border: 1px solid #6f879f; border-radius: 2px; font: inherit; }
+.corkboard-pin select { min-width: 0; padding: 8px 34px 8px 10px; background: white; color: var(--deep-ink); }
+.corkboard-pin button { padding: 8px 14px; border-color: var(--archive-blue); background: var(--archive-blue); color: white; cursor: pointer; font-weight: 700; }
+.corkboard-pin button:disabled,
+.corkboard-pin select:disabled { cursor: wait; opacity: 0.62; }
+.corkboard-pin button:focus-visible,
+.corkboard-pin select:focus-visible { outline: 3px solid var(--signal-amber); outline-offset: 2px; }
+.corkboard-pin__status { min-height: 1.4em; margin: 12px 0 0; color: #40566d; font-size: 0.82rem; }
+.corkboard-pin__status[data-state="error"] { color: #8b1e20; }
+.corkboard-pin__status a { font-weight: 700; }
 
 @media (max-width: 820px) {
   .receipt-hash { display: none; }
   main { display: block; }
   .original-pane, .original-pane iframe { height: 60vh; min-height: 400px; }
   .text-pane { min-height: 40vh; }
+  .corkboard-pin__controls { grid-template-columns: 1fr; }
+  .corkboard-pin__controls label { grid-column: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
