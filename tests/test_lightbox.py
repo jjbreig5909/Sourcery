@@ -65,8 +65,24 @@ def ocr_page():
             "quality_status": "ocr_searchable",
             "extraction_status": "ocr_searchable",
             "ocr_confidence": 91.1,
-            "quality_signals": {"profile": "ocr-v1"},
-            "processing": [{"tool": "tesseract", "version": "5.5.0", "outcome": "succeeded", "warnings": []}],
+            "quality_signals": {"profile": "quality-v1"},
+            "processing": [{
+                "tool": "tesseract",
+                "version": "5.5.0",
+                "outcome": "succeeded",
+                "configuration": {"profile_hash": "ocr-profile-fixture", "language": "eng", "render_dpi": 300},
+                "metrics": {"confidence": 91.1},
+                "artifacts": {"relative_path": "ocr/fixture"},
+            }],
+            "current_processing": [{
+                "tool": "tesseract",
+                "version": "5.6.0",
+                "outcome": "failed",
+                "configuration": {"profile_hash": "failed-reprocess-profile"},
+                "metrics": {},
+                "artifacts": {"relative_path": "ocr/fixture-reprocess"},
+            }],
+            "warning_codes": ["ocr_timeout"],
         },
     )
 
@@ -134,8 +150,12 @@ def test_lightbox_labels_ocr_without_modifying_original_url(client, ocr_page):
     assert "OCR-derived text" in response.text
     assert "91.1%" in response.text
     assert "ocr_searchable" in response.text
-    assert "ocr-v1" in response.text
+    assert "ocr-profile-fixture" in response.text
+    assert "language eng" in response.text
     assert "tesseract 5.5.0" in response.text
+    assert "Latest OCR attempt" in response.text
+    assert "failed-reprocess-profile" in response.text
+    assert "Latest attempt warning codes" in response.text
     assert f'/assets/{ocr_page.asset_sha256}#page={ocr_page.page_number}' in response.text
 
 
@@ -146,6 +166,24 @@ def test_lightbox_warns_when_ocr_is_quarantined(client, quarantined_page):
     assert "Not included in normal search" in response.text
     assert "ocr_low_confidence" in response.text
     assert 'role="status"' in response.text
+
+
+def test_lightbox_renders_a_minimal_legacy_page_without_ocr_receipt_keys(client, ocr_page):
+    legacy_page = {
+        **ocr_page.data,
+        "id": "page_legacy",
+        "text": "Legacy native evidence.",
+    }
+    for key in ("search_text_source", "quality_status", "quality_signals", "processing", "current_processing", "ocr_confidence", "warning_codes"):
+        legacy_page.pop(key, None)
+    client.app.state.repository.pages[legacy_page["id"]] = legacy_page
+
+    response = client.get(f"/lightbox/pages/{legacy_page['id']}")
+
+    assert response.status_code == 200
+    assert "No searchable text" in response.text
+    assert "Not recorded" in response.text
+    assert "Warning codes" in response.text
 
 
 @pytest.mark.parametrize("status", ["ocr_pending", "ocr_failed"])

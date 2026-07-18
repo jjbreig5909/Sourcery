@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from sourcery.jobs import JobQueue, LeaseLost
 from sourcery.models import Asset, Capture, Case, Document, Job, Page, Passage, ProcessingRun, Source
@@ -139,6 +139,199 @@ def receipt():
 
 def _configuration():
     return {"profile_hash": "profile-fixture", "language": "eng"}
+
+
+@pytest.fixture
+def two_page_lineage(database):
+    started_at = datetime(2026, 7, 18, 10, 0, tzinfo=timezone.utc)
+    with database.session() as session:
+        case = Case(
+            id="case_page_lineage",
+            slug="page-lineage",
+            name="Page lineage",
+            purpose="Verify page-scoped Lightbox receipts.",
+            research_questions=[],
+            source_policy={},
+        )
+        source = Source(
+            id="source_page_lineage",
+            case_id=case.id,
+            name="Lineage source",
+            publisher="Test publisher",
+            source_page_url="https://example.test/lineage",
+        )
+        asset = Asset(
+            sha256="e" * 64,
+            byte_size=1,
+            media_type="application/pdf",
+            storage_path="sha256/ee/ee/" + "e" * 64 + ".pdf",
+        )
+        capture = Capture(
+            id="capture_page_lineage",
+            case_id=case.id,
+            source_id=source.id,
+            url="https://example.test/lineage.pdf",
+            collector="test",
+            outcome="succeeded",
+            completed_at=started_at,
+        )
+        document = Document(
+            id="document_page_lineage",
+            case_id=case.id,
+            source_id=source.id,
+            capture_id=capture.id,
+            asset_sha256=asset.sha256,
+            title="Two-page lineage fixture",
+            status="processed",
+            page_count=2,
+        )
+        first_page = Page(
+            id="page_lineage_one",
+            document_id=document.id,
+            page_number=1,
+            source_label="1",
+            text="Page one OCR text",
+            native_text="",
+            search_text_source="ocr",
+            quality_status="ocr_searchable",
+            ocr_artifact_path="ocr/page-one",
+            char_count=17,
+        )
+        second_page = Page(
+            id="page_lineage_two",
+            document_id=document.id,
+            page_number=2,
+            source_label="2",
+            text="",
+            native_text="",
+            search_text_source="none",
+            quality_status="ocr_failed",
+            quality_signals={"ocr_terminal_warning": "ocr_artifact_integrity"},
+            char_count=0,
+        )
+        session.add_all((case, source, asset))
+        session.flush()
+        session.add(capture)
+        session.flush()
+        session.add_all((document, first_page, second_page))
+        session.flush()
+        session.add_all((
+            ProcessingRun(
+                id="run_lineage_native",
+                document_id=document.id,
+                page_id=None,
+                tool="pypdf",
+                version="6.14.2",
+                configuration={"extractor": "native-v1"},
+                metrics={"page_count": 2},
+                artifacts={},
+                outcome="succeeded",
+                warnings=["ocr_engine_error"],
+                started_at=started_at,
+                completed_at=started_at + timedelta(minutes=1),
+            ),
+            ProcessingRun(
+                id="run_lineage_one",
+                document_id=document.id,
+                page_id=first_page.id,
+                tool="tesseract",
+                version="5.5.0",
+                configuration={
+                    "profile_hash": "page-one-profile",
+                    "language": "eng",
+                    "render_dpi": 300,
+                    "private_note": "must not reach Lightbox",
+                },
+                metrics={"confidence": 91.1, "word_count": 8, "private_metric": "not a receipt"},
+                artifacts={"relative_path": "ocr/page-one", "receipt_sha256": "1" * 64, "private": "not a receipt"},
+                outcome="succeeded",
+                warnings=["ocr_low_confidence", "operator wrote a detailed warning"],
+                started_at=started_at + timedelta(minutes=2),
+                completed_at=started_at + timedelta(minutes=3),
+            ),
+            ProcessingRun(
+                id="run_lineage_two",
+                document_id=document.id,
+                page_id=second_page.id,
+                tool="tesseract",
+                version="5.4.0",
+                configuration={
+                    "profile_hash": "page-two-profile",
+                    "language": "fra",
+                    "render_dpi": 400,
+                },
+                metrics={"confidence": 52.0, "word_count": 4},
+                artifacts={"relative_path": "ocr/page-two", "receipt_sha256": "2" * 64},
+                outcome="failed",
+                warnings=["ocr_timeout", "operator wrote a different detailed warning"],
+                started_at=started_at + timedelta(minutes=4),
+                completed_at=started_at + timedelta(minutes=5),
+            ),
+            ProcessingRun(
+                id="run_lineage_one_forced",
+                document_id=document.id,
+                page_id=first_page.id,
+                tool="tesseract",
+                version="5.6.0",
+                configuration={"profile_hash": "page-one-reprocess-profile", "language": "deu", "render_dpi": 400},
+                metrics={"confidence": 20.0, "word_count": 1},
+                artifacts={"relative_path": "ocr/page-one-reprocess", "receipt_sha256": "3" * 64},
+                outcome="failed",
+                warnings=["ocr_timeout", "operator wrote a forced-reprocess detail"],
+                started_at=started_at + timedelta(minutes=6),
+                completed_at=started_at + timedelta(minutes=7),
+            ),
+        ))
+    return {"first_page_id": first_page.id, "second_page_id": second_page.id}
+
+
+def test_get_page_projects_only_current_page_lineage(repository, two_page_lineage):
+    first = repository.get_page(two_page_lineage["first_page_id"])
+    second = repository.get_page(two_page_lineage["second_page_id"])
+
+    assert first["processing"] == [{
+        "tool": "tesseract",
+        "version": "5.5.0",
+        "outcome": "succeeded",
+        "configuration": {"profile_hash": "page-one-profile", "language": "eng", "render_dpi": 300},
+        "metrics": {"confidence": 91.1, "word_count": 8},
+        "artifacts": {"relative_path": "ocr/page-one", "receipt_sha256": "1" * 64},
+    }]
+    assert first["current_processing"] == [{
+        "tool": "tesseract",
+        "version": "5.6.0",
+        "outcome": "failed",
+        "configuration": {"profile_hash": "page-one-reprocess-profile", "language": "deu", "render_dpi": 400},
+        "metrics": {"confidence": 20.0, "word_count": 1},
+        "artifacts": {"relative_path": "ocr/page-one-reprocess", "receipt_sha256": "3" * 64},
+    }]
+    assert second["processing"] == [{
+        "tool": "tesseract",
+        "version": "5.4.0",
+        "outcome": "failed",
+        "configuration": {"profile_hash": "page-two-profile", "language": "fra", "render_dpi": 400},
+        "metrics": {"confidence": 52.0, "word_count": 4},
+        "artifacts": {"relative_path": "ocr/page-two", "receipt_sha256": "2" * 64},
+    }]
+    assert first["warning_codes"] == ["ocr_timeout"]
+    assert second["warning_codes"] == ["ocr_timeout", "ocr_artifact_integrity"]
+
+
+def test_get_page_falls_back_to_native_document_run_only_without_page_lineage(repository, database, two_page_lineage):
+    with database.session() as session:
+        session.execute(delete(ProcessingRun).where(ProcessingRun.page_id == two_page_lineage["second_page_id"]))
+
+    page = repository.get_page(two_page_lineage["second_page_id"])
+
+    assert page["processing"] == [{
+        "tool": "pypdf",
+        "version": "6.14.2",
+        "outcome": "succeeded",
+        "configuration": {"extractor": "native-v1"},
+        "metrics": {"page_count": 2},
+        "artifacts": {},
+    }]
+    assert page["warning_codes"] == ["ocr_artifact_integrity"]
 
 
 def test_accepted_ocr_selects_text_and_rebuilds_one_passage(

@@ -25,6 +25,21 @@ OCR_WARNING_CODES = {
     "ocr_artifact_integrity",
 }
 
+LIGHTBOX_CONFIGURATION_KEYS = (
+    "profile_hash",
+    "version",
+    "language",
+    "render_dpi",
+    "timeout_seconds",
+    "min_confidence",
+    "min_words",
+    "min_alphanumeric_characters",
+    "normalizer_version",
+    "extractor",
+)
+LIGHTBOX_METRIC_KEYS = ("confidence", "word_count", "alphanumeric_characters", "page_count")
+LIGHTBOX_ARTIFACT_KEYS = ("relative_path", "text_sha256", "tsv_sha256", "receipt_sha256")
+
 
 class ExtractionReceipt(dict):
     """Mapping receipt with the narrow pre-M2B integer Page alias."""
@@ -768,11 +783,8 @@ class Repository:
                     Page.page_number.in_([page.page_number - 1, page.page_number + 1]),
                 )
             ).all()
-            runs = session.scalars(
-                select(ProcessingRun)
-                .where(ProcessingRun.document_id == document.id)
-                .order_by(ProcessingRun.started_at.desc())
-            ).all()
+            current_run = self._current_lightbox_run(session, page)
+            selected_run = self._selected_lightbox_run(session, page, current_run=current_run)
             neighbor_map = {number: neighbor_id for neighbor_id, number in neighbors}
             return {
                 "id": page.id,
@@ -790,6 +802,7 @@ class Repository:
                 "ocr_confidence": float(page.ocr_confidence) if page.ocr_confidence is not None else None,
                 "quality_signals": page.quality_signals,
                 "ocr_artifact_path": page.ocr_artifact_path,
+                "warning_codes": self._page_warning_codes(session, page, current_run=current_run),
                 "previous_page_id": neighbor_map.get(page.page_number - 1),
                 "next_page_id": neighbor_map.get(page.page_number + 1),
                 "asset_sha256": asset.sha256,
@@ -797,15 +810,10 @@ class Repository:
                 "lightbox_url": f"{self.base_url}/lightbox/pages/{page.id}",
                 "source_url": capture.url,
                 "acquired_at": capture.completed_at.astimezone(timezone.utc).isoformat(),
-                "processing": [
-                    {
-                        "tool": run.tool,
-                        "version": run.version,
-                        "outcome": run.outcome,
-                        "warnings": run.warnings,
-                    }
-                    for run in runs
-                ],
+                "processing": [self._lightbox_processing_receipt(selected_run)] if selected_run else [],
+                "current_processing": [self._lightbox_processing_receipt(current_run)]
+                if current_run and (selected_run is None or current_run.id != selected_run.id)
+                else [],
             }
 
     def search(self, *, case_id: str, query: str, limit: int = 20):
@@ -917,14 +925,70 @@ class Repository:
             ]
 
     @staticmethod
-    def _page_warning_codes(session, page: Page) -> list[str]:
-        warnings = session.scalar(
-            select(ProcessingRun.warnings)
+    def _safe_lightbox_mapping(values: dict, keys: tuple[str, ...]) -> dict:
+        return {
+            key: values[key]
+            for key in keys
+            if key in values and isinstance(values[key], (str, int, float, bool))
+        }
+
+    @staticmethod
+    def _latest_run_order():
+        return (ProcessingRun.completed_at.desc().nullslast(), ProcessingRun.started_at.desc(), ProcessingRun.id.desc())
+
+    def _current_lightbox_run(self, session, page: Page) -> ProcessingRun | None:
+        page_run = session.scalar(
+            select(ProcessingRun)
             .where(ProcessingRun.page_id == page.id)
-            .order_by(ProcessingRun.completed_at.desc(), ProcessingRun.started_at.desc())
+            .order_by(*self._latest_run_order())
             .limit(1)
-        ) or []
-        terminal_warning = page.quality_signals.get("ocr_terminal_warning")
+        )
+        if page_run is not None:
+            return page_run
+        return session.scalar(
+            select(ProcessingRun)
+            .where(
+                ProcessingRun.document_id == page.document_id,
+                ProcessingRun.page_id.is_(None),
+                ProcessingRun.tool == "pypdf",
+                ProcessingRun.outcome == "succeeded",
+            )
+            .order_by(*self._latest_run_order())
+            .limit(1)
+        )
+
+    def _selected_lightbox_run(self, session, page: Page, *, current_run: ProcessingRun | None) -> ProcessingRun | None:
+        if not page.ocr_artifact_path:
+            return current_run
+        succeeded_runs = session.scalars(
+            select(ProcessingRun)
+            .where(ProcessingRun.page_id == page.id, ProcessingRun.outcome == "succeeded")
+            .order_by(*self._latest_run_order())
+        ).all()
+        for run in succeeded_runs:
+            if (run.artifacts or {}).get("relative_path") == page.ocr_artifact_path:
+                return run
+        return current_run
+
+    def _lightbox_processing_receipt(self, run: ProcessingRun) -> dict:
+        return {
+            "tool": run.tool,
+            "version": run.version,
+            "outcome": run.outcome,
+            "configuration": self._safe_lightbox_mapping(run.configuration or {}, LIGHTBOX_CONFIGURATION_KEYS),
+            "metrics": self._safe_lightbox_mapping(run.metrics or {}, LIGHTBOX_METRIC_KEYS),
+            "artifacts": self._safe_lightbox_mapping(run.artifacts or {}, LIGHTBOX_ARTIFACT_KEYS),
+        }
+
+    def _page_warning_codes(self, session, page: Page, *, current_run: ProcessingRun | None = None) -> list[str]:
+        run = current_run or session.scalar(
+            select(ProcessingRun)
+            .where(ProcessingRun.page_id == page.id)
+            .order_by(*self._latest_run_order())
+            .limit(1)
+        )
+        warnings = run.warnings if run and run.page_id == page.id else []
+        terminal_warning = (page.quality_signals or {}).get("ocr_terminal_warning")
         if terminal_warning:
             warnings = [*warnings, terminal_warning]
         return list(dict.fromkeys(code for code in warnings if code in OCR_WARNING_CODES))
