@@ -45,5 +45,37 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  worker:
+    build:
+      context: ${SOURCERY_PROJECT_PATH:-.}
+    command: ["sh", "-c", "alembic upgrade head && python -m sourcery.cli worker"]
+    environment:
+      SOURCERY_DATABASE_URL: postgresql+psycopg://sourcery:${SOURCERY_POSTGRES_PASSWORD}@postgres:5432/sourcery
+      SOURCERY_RAW_DIR: /data/raw
+      SOURCERY_FINDINGS_DIR: /data/findings
+      SOURCERY_BASE_URL: ${SOURCERY_BASE_URL:-http://localhost:8777}
+      SOURCERY_MAX_DOWNLOAD_BYTES: ${SOURCERY_MAX_DOWNLOAD_BYTES:-104857600}
+      SOURCERY_JOB_LEASE_SECONDS: ${SOURCERY_JOB_LEASE_SECONDS:-300}
+      SOURCERY_WORKER_POLL_SECONDS: ${SOURCERY_WORKER_POLL_SECONDS:-2.0}
+      SOURCERY_WORKER_ID: ${SOURCERY_WORKER_ID:-}
+      TZ: America/New_York
+    volumes:
+      - ${SOURCERY_PROJECT_PATH:-.}/src:/app/src:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/tests:/app/tests:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/pyproject.toml:/app/pyproject.toml:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/cases:/app/cases:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/scripts:/app/scripts:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/var:/app/var:ro
+      - ${SOURCERY_PROJECT_PATH:-.}/alembic.ini:/app/alembic.ini:ro
+      - ${SOURCERY_RAW_PATH:-./var/raw}:/data/raw
+      - ${SOURCERY_FINDINGS_PATH:-./findings}:/data/findings
+    depends_on:
+      postgres:
+        condition: service_healthy
+    cpus: 2.0
+    mem_limit: 2g
+    pids_limit: 256
+    restart: unless-stopped
+
 volumes:
   sourcery-postgres:
