@@ -95,3 +95,11 @@ def test_pulse_cli_command_is_available():
 
     assert args.command == "pulse"
     assert args.case_id == "case_fixture"
+
+
+def test_reclassify_case_cli_command_supports_optional_ocr_scheduling():
+    args = _parser().parse_args(["reclassify-case", "case_fixture", "--enqueue-ocr"])
+
+    assert args.command == "reclassify-case"
+    assert args.case_id == "case_fixture"
+    assert args.enqueue_ocr is True

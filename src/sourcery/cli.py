@@ -86,6 +86,12 @@ def _parser():
     coverage.add_argument("case_id")
     pulse = commands.add_parser("pulse", help="Report one Case's feed, job, failure, and coverage status")
     pulse.add_argument("case_id")
+    reclassify = commands.add_parser(
+        "reclassify-case",
+        help="Reclassify original PDF pages without changing evidence IDs",
+    )
+    reclassify.add_argument("case_id")
+    reclassify.add_argument("--enqueue-ocr", action="store_true")
     finding = commands.add_parser("create-finding", help="Create a Finding from a JSON payload")
     finding.add_argument("payload", type=Path)
     commands.add_parser("stats", help="Report corpus totals")
@@ -114,6 +120,8 @@ def main():
         result = repository.get_case_coverage(args.case_id)
     elif args.command == "pulse":
         result = JobQueue(repository.database).get_case_pulse(args.case_id)
+    elif args.command == "reclassify-case":
+        result = extractor.reclassify_case(args.case_id, enqueue_ocr=args.enqueue_ocr)
     elif args.command == "create-finding":
         result = finding_service.create_finding(**json.loads(args.payload.read_text(encoding="utf-8")))
     elif args.command == "stats":

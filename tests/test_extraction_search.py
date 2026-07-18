@@ -1,6 +1,7 @@
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
 from fpdf import FPDF
 
 from sourcery.extract import PdfExtractor
@@ -79,6 +80,76 @@ def test_extraction_preserves_page_boundaries_and_records_lineage(database, tmp_
     assert first["case_id"] == case["id"]
     assert document["processing"][0]["tool"] == "pypdf"
     assert document["processing"][0]["outcome"] == "succeeded"
+
+
+def test_reextract_preserves_page_ids_and_native_history(database, tmp_path):
+    repository = Repository(database, base_url="http://sourcery.test")
+    _case, intake = _ingest_two_page_report(repository, tmp_path)
+    extractor = PdfExtractor(repository, raw_dir=tmp_path)
+
+    first = extractor.extract_document(intake.document_id)
+    first_document = repository.get_document(intake.document_id)
+    page_ids = [page["id"] for page in first_document["pages"]]
+    second = extractor.extract_document(intake.document_id)
+    second_document = repository.get_document(intake.document_id)
+
+    assert [page["id"] for page in second_document["pages"]] == page_ids
+    assert first.page_count == second.page_count
+    assert len(second_document["processing"]) == 2
+
+
+def test_processed_page_count_mismatch_fails_before_writes(database, tmp_path):
+    repository = Repository(database, base_url="http://sourcery.test")
+    _case, intake = _ingest_two_page_report(repository, tmp_path)
+    PdfExtractor(repository, raw_dir=tmp_path).extract_document(intake.document_id)
+    before = repository.get_document(intake.document_id)
+
+    with pytest.raises(RuntimeError, match="stored page count 2 differs from observed count 1"):
+        repository.store_extraction(
+            intake.document_id,
+            pages=[{
+                "page_number": 1,
+                "source_label": "1",
+                "native_text": "Replacement text",
+                "quality_status": "native_searchable",
+                "quality_signals": {"profile": "fixture"},
+                "warnings": [],
+            }],
+            tool="pypdf",
+            version="fixture",
+            configuration={},
+            warnings=[],
+        )
+
+    after = repository.get_document(intake.document_id)
+    assert after["page_count"] == before["page_count"]
+    assert after["pages"] == before["pages"]
+    assert len(after["processing"]) == len(before["processing"])
+
+
+def test_parser_page_count_mismatch_fails_before_storage(database, tmp_path, monkeypatch):
+    repository = Repository(database, base_url="http://sourcery.test")
+    _case, intake = _ingest_two_page_report(repository, tmp_path)
+
+    class MismatchedDocument:
+        page_count = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    monkeypatch.setattr("sourcery.extract.fitz.open", lambda _path: MismatchedDocument())
+
+    with pytest.raises(RuntimeError, match="pypdf page count 2 differs from PyMuPDF page count 1"):
+        PdfExtractor(repository, raw_dir=tmp_path).extract_document(intake.document_id)
+
+    document = repository.get_document(intake.document_id)
+    assert document["status"] == "acquired"
+    assert document["page_count"] is None
+    assert document["pages"] == []
+    assert document["processing"] == []
 
 
 def test_postgres_fts_exact_search_and_coverage_resolve_to_pages(database, tmp_path):

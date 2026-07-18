@@ -100,7 +100,29 @@ class JobQueue:
             job = session.get(Job, inserted_id) if inserted_id else session.scalar(
                 select(Job).where(Job.idempotency_key == idempotency_key)
             )
-            return _job_dict(job)
+            return {**_job_dict(job), "created": inserted_id is not None}
+
+    def enqueue_ocr_page(
+        self,
+        *,
+        page_id: str,
+        case_id: str,
+        source_id: str | None,
+        profile_hash: str,
+        reason: str,
+        priority: int = 20,
+        force_request_id: str | None = None,
+    ) -> dict:
+        suffix = force_request_id or profile_hash
+        return self.enqueue(
+            kind="ocr_page",
+            case_id=case_id,
+            source_id=source_id,
+            idempotency_key=f"ocr:{page_id}:{suffix}",
+            payload={"page_id": page_id, "profile_hash": profile_hash, "reason": reason},
+            priority=priority,
+            max_attempts=3,
+        )
 
     def configure_feed(
         self,

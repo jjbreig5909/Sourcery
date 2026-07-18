@@ -1,13 +1,24 @@
-import re
-from datetime import timezone
-
 from collections import Counter
 from datetime import datetime, timezone
+import re
 
 from sqlalchemy import delete, func, select
 
 from sourcery.ids import new_id
 from sourcery.models import Asset, Capture, Case, Document, Finding, Page, Passage, ProcessingRun, Source
+
+
+class ExtractionIntegrityError(RuntimeError):
+    pass
+
+
+class ExtractionReceipt(dict):
+    """Mapping receipt with the narrow pre-M2B integer Page alias."""
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return super().__getitem__("pages")[key]
+        return super().__getitem__(key)
 
 
 def _slugify(value: str) -> str:
@@ -230,6 +241,7 @@ class Repository:
             return {
                 "document_id": document.id,
                 "case_id": document.case_id,
+                "source_id": document.source_id,
                 "storage_path": asset.storage_path,
                 "sha256": asset.sha256,
             }
@@ -247,30 +259,90 @@ class Repository:
             }
 
     def store_extraction(self, document_id: str, *, pages, tool, version, configuration, warnings):
+        pages = list(pages)
         with self.database.session() as session:
             document = session.get(Document, document_id)
-            old_page_ids = session.scalars(select(Page.id).where(Page.document_id == document_id)).all()
-            if old_page_ids:
-                session.execute(delete(Passage).where(Passage.document_id == document_id))
-                session.execute(delete(Page).where(Page.document_id == document_id))
+            if document is None:
+                raise KeyError(f"Unknown document: {document_id}")
+            observed_count = len(pages)
+            if (
+                document.status == "processed"
+                and document.page_count is not None
+                and document.page_count != observed_count
+            ):
+                raise ExtractionIntegrityError(
+                    f"Document {document_id} stored page count {document.page_count} "
+                    f"differs from observed count {observed_count}"
+                )
+            page_numbers = [item["page_number"] for item in pages]
+            if page_numbers != list(range(1, observed_count + 1)):
+                raise ExtractionIntegrityError(
+                    f"Document {document_id} extraction pages are not contiguous from 1"
+                )
+            existing_pages = {
+                page.page_number: page
+                for page in session.scalars(
+                    select(Page).where(Page.document_id == document_id).order_by(Page.page_number)
+                ).all()
+            }
+            unexpected_numbers = set(existing_pages) - set(page_numbers)
+            if unexpected_numbers:
+                raise ExtractionIntegrityError(
+                    f"Document {document_id} has existing Pages outside the observed page count"
+                )
             page_records = []
             for extracted in pages:
-                native_text = extracted["text"]
-                native_searchable = bool(native_text.strip())
-                page = Page(
-                    id=new_id("page"),
-                    document_id=document_id,
-                    page_number=extracted["page_number"],
-                    source_label=extracted["source_label"],
-                    text=native_text,
-                    native_text=native_text,
-                    search_text_source="native" if native_searchable else "none",
-                    quality_status="native_searchable" if native_searchable else "unclassified",
-                    char_count=len(native_text),
+                native_text = extracted.get("native_text", extracted.get("text", ""))
+                classified_status = extracted.get("quality_status") or (
+                    "native_searchable" if native_text.strip() else "unclassified"
                 )
-                session.add(page)
+                page = existing_pages.get(extracted["page_number"])
+                if page is None:
+                    page = Page(
+                        id=new_id("page"),
+                        document_id=document_id,
+                        page_number=extracted["page_number"],
+                        source_label=extracted["source_label"],
+                        text="",
+                        native_text="",
+                        search_text_source="none",
+                        quality_status="unclassified",
+                        char_count=0,
+                    )
+                    session.add(page)
+                previous_status = page.quality_status
+                page.source_label = extracted["source_label"]
+                page.native_text = native_text
+                page.quality_signals = extracted.get("quality_signals", {})
+                page.updated_at = datetime.now(timezone.utc)
+
+                if previous_status == "ocr_searchable":
+                    selected_status = "ocr_searchable"
+                elif previous_status == "ocr_quarantined" and classified_status == "ocr_pending":
+                    requested_profile = extracted.get("requested_ocr_profile_hash")
+                    previous_profile = self._latest_ocr_profile_hash(session, page.id)
+                    selected_status = (
+                        "ocr_pending"
+                        if previous_profile and requested_profile != previous_profile
+                        else "ocr_quarantined"
+                    )
+                else:
+                    selected_status = classified_status
+
+                page.quality_status = selected_status
+                if selected_status == "ocr_searchable":
+                    page.text = page.ocr_text or ""
+                    page.search_text_source = "ocr"
+                elif selected_status == "native_searchable":
+                    page.text = native_text
+                    page.search_text_source = "native"
+                else:
+                    page.text = ""
+                    page.search_text_source = "none"
+                page.char_count = len(page.text)
                 session.flush()
-                if extracted["text"].strip():
+                session.execute(delete(Passage).where(Passage.page_id == page.id))
+                if page.text.strip():
                     session.add(
                         Passage(
                             id=new_id("passage"),
@@ -278,10 +350,15 @@ class Repository:
                             document_id=document_id,
                             case_id=document.case_id,
                             ordinal=1,
-                            text=extracted["text"],
+                            text=page.text,
                         )
                     )
-                page_records.append({"id": page.id, "page_number": page.page_number})
+                page_records.append({
+                    "id": page.id,
+                    "case_id": document.case_id,
+                    "page_number": page.page_number,
+                    "quality_status": page.quality_status,
+                })
             run = ProcessingRun(
                 id=new_id("run"),
                 document_id=document_id,
@@ -294,8 +371,60 @@ class Repository:
             )
             session.add(run)
             document.status = "processed"
-            document.page_count = len(pages)
-            return page_records
+            document.page_count = observed_count
+            return ExtractionReceipt({
+                "pages": page_records,
+                "ocr_candidate_page_ids": [
+                    page["id"] for page in page_records if page["quality_status"] == "ocr_pending"
+                ],
+            })
+
+    @staticmethod
+    def _latest_ocr_profile_hash(session, page_id: str) -> str | None:
+        runs = session.scalars(
+            select(ProcessingRun)
+            .where(ProcessingRun.page_id == page_id, ProcessingRun.outcome == "succeeded")
+            .order_by(ProcessingRun.completed_at.desc(), ProcessingRun.started_at.desc())
+        ).all()
+        for run in runs:
+            profile_hash = run.configuration.get("profile_hash")
+            if profile_hash:
+                return str(profile_hash)
+        return None
+
+    def get_case_reclassification_inputs(self, case_id: str, *, max_pages: int = 10_000) -> list[dict]:
+        with self.database.session() as session:
+            rows = session.execute(
+                select(Document, Asset, Page)
+                .join(Asset, Asset.sha256 == Document.asset_sha256)
+                .join(Page, Page.document_id == Document.id)
+                .where(Document.case_id == case_id)
+                .order_by(Document.id, Page.page_number)
+                .limit(max_pages + 1)
+            ).all()
+            if len(rows) > max_pages:
+                raise ExtractionIntegrityError(
+                    f"Case {case_id} exceeds the {max_pages}-Page reclassification bound"
+                )
+            documents: dict[str, dict] = {}
+            for document, asset, page in rows:
+                item = documents.setdefault(document.id, {
+                    "document_id": document.id,
+                    "case_id": document.case_id,
+                    "source_id": document.source_id,
+                    "storage_path": asset.storage_path,
+                    "page_count": document.page_count,
+                    "pages": [],
+                })
+                item["pages"].append({
+                    "id": page.id,
+                    "page_number": page.page_number,
+                    "source_label": page.source_label,
+                    "native_text": page.native_text,
+                    "quality_status": page.quality_status,
+                    "ocr_profile_hash": self._latest_ocr_profile_hash(session, page.id),
+                })
+            return list(documents.values())
 
     def record_processing_failure(self, document_id: str, *, tool, version, error):
         with self.database.session() as session:
@@ -393,9 +522,13 @@ class Repository:
                 "source_label": page.source_label,
                 "text": page.text,
                 "native_text": page.native_text,
+                "ocr_text": page.ocr_text,
                 "search_text_source": page.search_text_source,
                 "quality_status": page.quality_status,
                 "extraction_status": page.quality_status,
+                "ocr_confidence": float(page.ocr_confidence) if page.ocr_confidence is not None else None,
+                "quality_signals": page.quality_signals,
+                "ocr_artifact_path": page.ocr_artifact_path,
                 "previous_page_id": neighbor_map.get(page.page_number - 1),
                 "next_page_id": neighbor_map.get(page.page_number + 1),
                 "asset_sha256": asset.sha256,
