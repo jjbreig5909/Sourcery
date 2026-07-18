@@ -146,4 +146,4 @@ The live acceptance board records Page card `card_5b5c117b-eb62-43f3-82bb-1fa334
 - Pull the Thread records bounded PostgreSQL searches only; it does not crawl, call a model, synthesize an answer, or change hypothesis status.
 - Jobs, scheduled backups, and automated integrity sweeps remain later work.
 
-See [`docs/sourcery.md`](../docs/sourcery.md) for the live-state boundary and [`runbooks/05-sourcery-first-spell.md`](../runbooks/05-sourcery-first-spell.md) for acceptance/deployment status.
+When this tree is embedded in the parent Jefflix operations checkout, the live-state boundary and deployment record live at `docs/sourcery.md` and `runbooks/05-sourcery-first-spell.md` in that parent repository.
