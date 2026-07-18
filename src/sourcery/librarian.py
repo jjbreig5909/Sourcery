@@ -10,10 +10,11 @@ def _evidence(payload_name, payload):
 
 
 class Librarian:
-    def __init__(self, repository, finding_service=None, corkboard_service=None):
+    def __init__(self, repository, finding_service=None, corkboard_service=None, operations=None):
         self.repository = repository
         self.finding_service = finding_service
         self.corkboard_service = corkboard_service
+        self.operations = operations
 
     def _corkboard(self):
         if self.corkboard_service is None:
@@ -65,6 +66,11 @@ class Librarian:
             "A missing match is not evidence of absence outside that searchable scope."
         )
         return {"coverage": coverage, "absence_qualification": coverage["absence_qualification"]}
+
+    def get_case_pulse(self, case_id):
+        if self.operations is None:
+            raise RuntimeError("Case Pulse operations are not configured")
+        return {"pulse": self.operations.get_case_pulse(case_id)}
 
     def corpus_stats(self):
         return self.repository.corpus_stats()

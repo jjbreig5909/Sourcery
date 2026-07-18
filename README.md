@@ -2,9 +2,9 @@
 
 Sources plus sorcery: a private, agent-first primary-source knowledge engine.
 
-The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder is the M0 implementation: one trustworthy chain from an approved public PDF URL to an immutable Asset, page-addressable text, PostgreSQL full-text search, Librarian MCP tools, an exact-page Lightbox, and a structured Markdown Finding. The post-gate stretch now includes a small interactive Corkboard: exact Pages can be pinned from Lightbox, cards can be arranged, red-string hypotheses can be drawn, and bounded Pull receipts remain linked to original Pages.
+The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder contains the proven M0/M1 evidence chain plus the M2A overnight-spine implementation. Approved feeds now create PostgreSQL-leased work for a resource-bounded worker; immutable intake, page extraction, search, Lightbox, Findings, Corkboard, and edge review retain their existing contracts.
 
-## M0 topology
+## Current topology
 
 ```text
 agent --stdio MCP--> Librarian --------> Corkboard receipts
@@ -12,13 +12,14 @@ agent --stdio MCP--> Librarian --------> Corkboard receipts
 browser -----------> FastAPI / Lightbox
                          |
 manual intake --> Docarr + Papermill --> PostgreSQL 16
-                         |                    |
-                    immutable PDFs       page FTS + metadata
+approved feed --> leased worker --------> jobs + page FTS
+                         |
+                    immutable PDFs
                          |
                     Findings Markdown (canonical; database is a search cache)
 ```
 
-There are two services: `sourcery` and an isolated `postgres`. Manual ingestion runs as a short-lived command in the application image. There is no Redis, queue broker, vector database, separate search service, OCR service, or model dependency in M0.
+There are two application process types from one image: `sourcery` serves FastAPI/MCP and `worker` runs Docarr/Papermill jobs. An isolated `postgres` is both system of record and durable job queue. There is no Redis, Celery, Kafka, vector database, separate search service, OCR service, or model dependency in M2A.
 
 ## Data boundaries
 
@@ -39,7 +40,7 @@ cp .env.example .env
 docker compose build
 docker compose up -d postgres
 docker compose run --rm sourcery alembic upgrade head
-docker compose up -d sourcery
+docker compose up -d sourcery worker
 curl -fsS http://localhost:8777/healthz
 ```
 
@@ -63,6 +64,27 @@ docker compose run --rm sourcery \
 
 The ingestion command is idempotent by successful capture URL. It reuses processed Documents and reprocesses acquired-but-unprocessed ones.
 
+## Run the approved overnight feed
+
+The checked-in [`cases/federal-register-2025/seed.json`](cases/federal-register-2025/seed.json) approves only the Office of the Federal Register API and canonical GovInfo PDFs. It bounds discovery to the first 1,000 documents published from January 1 through January 15, 2025.
+
+```bash
+docker compose run --rm sourcery \
+  python -m sourcery.cli configure-feed \
+  cases/federal-register-2025/seed.json
+
+docker compose up -d worker
+
+docker compose run --rm sourcery \
+  python -m sourcery.cli pulse CASE_ID
+
+curl -fsS http://localhost:8777/api/cases/CASE_ID/pulse
+```
+
+The scheduler creates one idempotent poll job per due feed slot. The poll job creates one idempotent `ingest_pdf` job per Federal Register document number. A claim lasts five minutes by default; if the worker disappears, PostgreSQL makes the same job claimable after expiry. Handler failures retry with bounded exponential backoff and become terminal after the configured attempt limit. Completed jobs remain as receipts.
+
+Case Pulse reports feed timing, queued/leased/succeeded/failed jobs, expired leases, retries, processing coverage, and bounded recent errors. It never returns job payloads or source text. Librarian exposes the same snapshot through `get_case_pulse`.
+
 ## Give an agent Librarian access
 
 Keep the Compose application running, then register the stdio server once:
@@ -77,7 +99,7 @@ codex mcp add sourcery -- \
 
 Librarian exposes:
 
-- `list_cases`, `create_case`, `get_case_coverage`, and `corpus_stats`
+- `list_cases`, `create_case`, `get_case_coverage`, `get_case_pulse`, and `corpus_stats`
 - `search`, `search_exact`, `get_document`, `get_page`, and `get_passage_context`
 - `inspect_provenance` and citation-validated `create_finding`
 - `create_entity`, `create_corkboard`, `pin_to_corkboard`, and `connect_cards`
@@ -105,7 +127,7 @@ docker compose run --rm sourcery alembic check
 docker compose config --quiet
 ```
 
-The 46-test suite covers Case persistence, immutable intake and deduplication, rejected-file capture history, page extraction, PostgreSQL FTS/exact search, coverage, Librarian evidence labeling/caps, Lightbox asset authorization, atomic/citation-validated Findings, typed/idempotent Corkboard writes, bounded Pull receipts, version-locked edge review, exact Page evidence, and progressive interactive markup.
+The 81-test suite covers the original evidence chain plus approved feed validation, cursor-bounded Federal Register discovery, PostgreSQL lease recovery/retries, idempotent worker dispatch, complete source-title preservation, Case-scoped integrity verification, honest Case Pulse aggregates, and MCP/HTTP/CLI exposure.
 
 ## Live Jefflix deployment
 
@@ -150,6 +172,8 @@ The live acceptance edge is now version 2 `evidenced/solid`. Proposal `proposal_
 - Corkboard interaction is intentionally narrow: there is no entity extraction, aliasing, card deletion, note editing, edge deletion, authenticated reviewers, or evidence editing on an existing proposal.
 - New boards and Entities still come from Librarian/agent tools; the browser pins Pages to existing boards and manipulates existing cards.
 - Pull the Thread records bounded PostgreSQL searches only; it does not crawl, call a model, synthesize an answer, or change hypothesis status.
-- Jobs, scheduled backups, and automated integrity sweeps remain later work.
+- M2A polls one Federal Register connector and processes one job at a time; additional connectors and multi-worker lease heartbeats remain later work.
+- Pages without embedded text remain queued conceptually for OCR, but selective OCR, confidence scoring, quarantine promotion, GPU leasing, and transcription are intentionally the next phase.
+- Backup/restore is proven manually; scheduled backups and automated integrity sweeps remain later work.
 
 When this tree is embedded in the parent Jefflix operations checkout, the live-state boundary and deployment record live at `docs/sourcery.md` and `runbooks/05-sourcery-first-spell.md` in that parent repository.

@@ -10,6 +10,7 @@ REQUIRED_TOOLS = {
     "list_cases",
     "create_case",
     "get_case_coverage",
+    "get_case_pulse",
     "search",
     "search_exact",
     "get_document",
@@ -55,11 +56,12 @@ async def smoke():
             if case is None:
                 raise RuntimeError("The First Spell Case is not present")
             coverage = await session.call_tool("get_case_coverage", {"case_id": case["id"]})
+            pulse = await session.call_tool("get_case_pulse", {"case_id": case["id"]})
             search = await session.call_tool(
                 "search",
                 {"case_id": case["id"], "query": "transitory bottlenecks", "limit": 1},
             )
-            if coverage.isError or search.isError:
+            if coverage.isError or pulse.isError or search.isError:
                 raise RuntimeError("A Librarian MCP tool returned an error")
             entity_lookup = await session.call_tool(
                 "lookup_entities",
@@ -107,6 +109,7 @@ async def smoke():
                 "tool_count": len(names),
                 "required_tools_present": sorted(REQUIRED_TOOLS),
                 "coverage_ok": bool(coverage.content),
+                "pulse_ok": bool(pulse.content),
                 "search_ok": bool(search.content),
                 "corkboard_result": board_result,
             }, indent=2))

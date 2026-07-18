@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     findings_dir: Path = Path("/data/findings")
     base_url: str = "http://localhost:8777"
     max_download_bytes: int = 100 * 1024 * 1024
+    job_lease_seconds: int = 300
+    worker_poll_seconds: float = 2.0
+    worker_id: str | None = None
 
 
 @lru_cache

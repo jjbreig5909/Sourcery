@@ -507,6 +507,25 @@ class Repository:
                 "searchable_percent": round((searchable_pages / known_pages * 100), 1) if known_pages else 0.0,
             }
 
+    def list_case_assets(self, case_id: str):
+        with self.database.session() as session:
+            assets = session.scalars(
+                select(Asset)
+                .join(Document, Document.asset_sha256 == Asset.sha256)
+                .where(Document.case_id == case_id)
+                .distinct()
+                .order_by(Asset.storage_path)
+            ).all()
+            return [
+                {
+                    "sha256": asset.sha256,
+                    "byte_size": asset.byte_size,
+                    "media_type": asset.media_type,
+                    "storage_path": asset.storage_path,
+                }
+                for asset in assets
+            ]
+
     def corpus_stats(self):
         with self.database.session() as session:
             return {

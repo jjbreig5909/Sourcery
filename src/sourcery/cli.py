@@ -7,10 +7,13 @@ from pathlib import Path
 from sourcery.config import get_settings
 from sourcery.database import Database
 from sourcery.extract import PdfExtractor
+from sourcery.feeds import configure_feed
 from sourcery.findings import FindingService
 from sourcery.intake import IntakeService
+from sourcery.jobs import JobQueue
 from sourcery.manifests import load_manifest
 from sourcery.repository import Repository
+from sourcery.worker import build_worker
 
 
 def ingest_manifest(path, *, repository, intake, extractor):
@@ -70,6 +73,10 @@ def _parser():
     commands = parser.add_subparsers(dest="command", required=True)
     ingest = commands.add_parser("ingest-manifest", help="Acquire and extract an approved Case manifest")
     ingest.add_argument("path", type=Path)
+    feed = commands.add_parser("configure-feed", help="Configure one checked-in approved source feed")
+    feed.add_argument("path", type=Path)
+    worker = commands.add_parser("worker", help="Run the durable Docarr/Papermill worker")
+    worker.add_argument("--once", action="store_true", help="Process at most one ready job")
     search = commands.add_parser("search", help="Search one Case")
     search.add_argument("case_id")
     search.add_argument("query")
@@ -77,6 +84,8 @@ def _parser():
     search.add_argument("--limit", type=int, default=20)
     coverage = commands.add_parser("coverage", help="Report one Case's processing coverage")
     coverage.add_argument("case_id")
+    pulse = commands.add_parser("pulse", help="Report one Case's feed, job, failure, and coverage status")
+    pulse.add_argument("case_id")
     finding = commands.add_parser("create-finding", help="Create a Finding from a JSON payload")
     finding.add_argument("payload", type=Path)
     commands.add_parser("stats", help="Report corpus totals")
@@ -88,6 +97,14 @@ def main():
     _settings, repository, intake, extractor, finding_service = _services()
     if args.command == "ingest-manifest":
         result = ingest_manifest(args.path, repository=repository, intake=intake, extractor=extractor)
+    elif args.command == "configure-feed":
+        result = configure_feed(args.path, repository=repository, queue=JobQueue(repository.database))
+    elif args.command == "worker":
+        worker = build_worker(_settings)
+        if not args.once:
+            worker.run_forever()
+            return
+        result = worker.run_once()
     elif args.command == "search":
         if args.exact:
             result = repository.search_exact(case_id=args.case_id, phrase=args.query, limit=args.limit)
@@ -95,6 +112,8 @@ def main():
             result = repository.search(case_id=args.case_id, query=args.query, limit=args.limit)
     elif args.command == "coverage":
         result = repository.get_case_coverage(args.case_id)
+    elif args.command == "pulse":
+        result = JobQueue(repository.database).get_case_pulse(args.case_id)
     elif args.command == "create-finding":
         result = finding_service.create_finding(**json.loads(args.payload.read_text(encoding="utf-8")))
     elif args.command == "stats":

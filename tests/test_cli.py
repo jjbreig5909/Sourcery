@@ -1,6 +1,6 @@
 import json
 
-from sourcery.cli import ingest_manifest
+from sourcery.cli import _parser, ingest_manifest
 
 
 class FakeRepository:
@@ -74,3 +74,24 @@ def test_ingest_manifest_creates_case_source_and_processes_each_url(tmp_path):
     assert result["ingested_documents"] == 1
     assert result["reused_documents"] == 0
     assert extractor.documents == ["doc_fixture"]
+
+
+def test_configure_feed_cli_command_is_available():
+    args = _parser().parse_args(["configure-feed", "cases/federal-register-2025/seed.json"])
+
+    assert args.command == "configure-feed"
+    assert str(args.path) == "cases/federal-register-2025/seed.json"
+
+
+def test_worker_cli_supports_one_job_mode():
+    args = _parser().parse_args(["worker", "--once"])
+
+    assert args.command == "worker"
+    assert args.once is True
+
+
+def test_pulse_cli_command_is_available():
+    args = _parser().parse_args(["pulse", "case_fixture"])
+
+    assert args.command == "pulse"
+    assert args.case_id == "case_fixture"
