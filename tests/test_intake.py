@@ -99,6 +99,23 @@ def test_pdf_is_hashed_stored_read_only_and_deduplicated(database, tmp_path, evi
     assert provenance["asset"]["sha256"] == first.asset_sha256
 
 
+def test_source_title_is_preserved_when_it_exceeds_legacy_varchar_limit(database, tmp_path, evidence_server):
+    base_url, _pdf = evidence_server
+    repository = Repository(database)
+    case, source = _case_and_source(repository)
+    intake = IntakeService(repository, raw_dir=tmp_path, max_download_bytes=1_000_000)
+    source_title = "Federal Register evidence " + ("with a complete source title " * 25)
+
+    result = intake.ingest_url(
+        case_id=case["id"],
+        source_id=source["id"],
+        url=f"{base_url}/report.pdf",
+        title=source_title,
+    )
+
+    assert repository.get_document(result.document_id)["title"] == source_title
+
+
 def test_non_pdf_is_rejected_and_capture_failure_is_preserved(database, tmp_path, evidence_server):
     base_url, _ = evidence_server
     repository = Repository(database)

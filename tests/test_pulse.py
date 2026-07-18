@@ -101,7 +101,15 @@ def _populate_attention_state(database, case, source):
             error="download failed",
             completed_at=NOW,
         )
-        session.add_all([successful_capture, quarantined_capture, failed_capture])
+        incomplete_capture = Capture(
+            id=new_id("cap"),
+            case_id=case["id"],
+            source_id=source["id"],
+            url="https://example.test/interrupted.pdf",
+            collector="fixture",
+            outcome="started",
+        )
+        session.add_all([successful_capture, quarantined_capture, failed_capture, incomplete_capture])
         processed = Document(
             id=new_id("doc"),
             case_id=case["id"],
@@ -220,6 +228,7 @@ def test_case_pulse_reports_attention_without_source_payloads(database):
         "searchable_pages": 1,
         "unsearchable_pages": 1,
         "failed_captures": 1,
+        "incomplete_captures": 1,
         "quarantined_documents": 1,
         "searchable_percent": 50.0,
     }
@@ -229,6 +238,7 @@ def test_case_pulse_reports_attention_without_source_payloads(database):
         "1 job lease expired and awaits recovery.",
         "1 job is waiting to retry.",
         "1 capture failed.",
+        "1 capture is incomplete.",
         "1 document is quarantined.",
         "1 page is not searchable.",
     ]

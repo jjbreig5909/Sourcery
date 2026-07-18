@@ -288,6 +288,11 @@ class JobQueue:
                 .select_from(Capture)
                 .where(Capture.case_id == case_id, Capture.outcome == "failed")
             )
+            incomplete_captures = session.scalar(
+                select(func.count())
+                .select_from(Capture)
+                .where(Capture.case_id == case_id, Capture.outcome == "started")
+            )
             quarantined_documents = session.scalar(
                 select(func.count())
                 .select_from(Document)
@@ -310,6 +315,7 @@ class JobQueue:
                 "searchable_pages": searchable_pages,
                 "unsearchable_pages": unsearchable_pages,
                 "failed_captures": failed_captures,
+                "incomplete_captures": incomplete_captures,
                 "quarantined_documents": quarantined_documents,
                 "searchable_percent": round((searchable_pages / known_pages * 100), 1) if known_pages else 0.0,
             }
@@ -322,6 +328,10 @@ class JobQueue:
                 reasons.append(_count_phrase(waiting_to_retry, "job is waiting to retry", "jobs are waiting to retry"))
             if failed_captures:
                 reasons.append(_count_phrase(failed_captures, "capture failed", "captures failed"))
+            if incomplete_captures:
+                reasons.append(
+                    _count_phrase(incomplete_captures, "capture is incomplete", "captures are incomplete")
+                )
             if quarantined_documents:
                 reasons.append(_count_phrase(quarantined_documents, "document is quarantined", "documents are quarantined"))
             if unsearchable_pages:

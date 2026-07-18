@@ -86,7 +86,7 @@ class Document(Base):
     source_id: Mapped[str | None] = mapped_column(ForeignKey("sources.id", ondelete="SET NULL"))
     capture_id: Mapped[str] = mapped_column(ForeignKey("captures.id"), unique=True)
     asset_sha256: Mapped[str] = mapped_column(ForeignKey("assets.sha256"), index=True)
-    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
     source_date: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(40), default="acquired", nullable=False)
     page_count: Mapped[int | None] = mapped_column(Integer)
