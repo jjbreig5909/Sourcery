@@ -166,3 +166,38 @@ def test_pull_thread_clamps_search_and_records_receipt_without_promoting_edge(da
     assert {page_id, other_page_id}.issubset(set(pull["result_page_ids"]))
     assert snapshot["edges"][0]["status"] == "hypothesis"
     assert snapshot["pulls"][0]["id"] == pull["id"]
+
+
+def test_board_listing_duplicate_pins_and_position_updates(database):
+    repository, case, page_id, _other_page_id = _case_with_pages(database)
+    service = CorkboardService(database, repository)
+    entity = service.create_entity(case_id=case["id"], name="Transitory framing", entity_type="concept")
+    board = service.create_corkboard(case_id=case["id"], name="Interactive", purpose="Browser test")
+
+    first_page = service.pin_card(corkboard_id=board["id"], page_id=page_id, x=12, y=24)
+    repeated_page = service.pin_card(corkboard_id=board["id"], page_id=page_id, x=90, y=90)
+    first_entity = service.pin_card(corkboard_id=board["id"], entity_id=entity["id"])
+    repeated_entity = service.pin_card(corkboard_id=board["id"], entity_id=entity["id"])
+    moved = service.update_card_position(board["id"], first_page["id"], x=120, y=-9)
+
+    assert service.list_corkboards(case["id"]) == [board]
+    assert repeated_page["id"] == first_page["id"]
+    assert repeated_page["x"] == 12
+    assert repeated_page["y"] == 24
+    assert repeated_entity["id"] == first_entity["id"]
+    assert moved["x"] == 100
+    assert moved["y"] == 0
+    stored_page = next(card for card in service.get_corkboard(board["id"])["cards"] if card["page_id"])
+    assert stored_page["x"] == 100
+    assert stored_page["y"] == 0
+
+
+def test_position_updates_reject_cards_from_another_board(database):
+    repository, case, page_id, _other_page_id = _case_with_pages(database)
+    service = CorkboardService(database, repository)
+    first_board = service.create_corkboard(case_id=case["id"], name="First", purpose="Boundary test")
+    second_board = service.create_corkboard(case_id=case["id"], name="Second", purpose="Boundary test")
+    card = service.pin_card(corkboard_id=first_board["id"], page_id=page_id)
+
+    with pytest.raises(ValueError, match="Card does not belong to the Corkboard"):
+        service.update_card_position(second_board["id"], card["id"], x=50, y=50)

@@ -210,6 +210,22 @@ class CorkboardCard(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+Index(
+    "uq_corkboard_cards_board_page",
+    CorkboardCard.corkboard_id,
+    CorkboardCard.page_id,
+    unique=True,
+    postgresql_where=CorkboardCard.page_id.is_not(None),
+)
+Index(
+    "uq_corkboard_cards_board_entity",
+    CorkboardCard.corkboard_id,
+    CorkboardCard.entity_id,
+    unique=True,
+    postgresql_where=CorkboardCard.entity_id.is_not(None),
+)
+
+
 class CorkboardEdge(Base):
     __tablename__ = "corkboard_edges"
 

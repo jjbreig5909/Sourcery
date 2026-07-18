@@ -127,6 +127,21 @@ class CorkboardService:
             session.flush()
             return _board_dict(board)
 
+    def list_corkboards(self, case_id, limit=50):
+        bounded_limit = min(max(limit, 1), 50)
+        with self.database.session() as session:
+            if session.get(Case, case_id) is None:
+                raise ValueError(f"Unknown Case: {case_id}")
+            return [
+                _board_dict(board)
+                for board in session.scalars(
+                    select(Corkboard)
+                    .where(Corkboard.case_id == case_id)
+                    .order_by(Corkboard.created_at, Corkboard.name)
+                    .limit(bounded_limit)
+                ).all()
+            ]
+
     def pin_card(self, *, corkboard_id, page_id=None, entity_id=None, note="", x=0, y=0):
         if (page_id is None) == (entity_id is None):
             raise ValueError("A card must target exactly one Page or Entity")
@@ -145,6 +160,19 @@ class CorkboardService:
                 if entity is None or entity.case_id != board.case_id:
                     raise ValueError("Entity does not belong to the Corkboard Case")
                 card_type = "entity"
+            target_clause = (
+                CorkboardCard.page_id == page_id
+                if page_id is not None
+                else CorkboardCard.entity_id == entity_id
+            )
+            existing = session.scalar(
+                select(CorkboardCard).where(
+                    CorkboardCard.corkboard_id == corkboard_id,
+                    target_clause,
+                )
+            )
+            if existing:
+                return _card_dict(existing)
             card = CorkboardCard(
                 id=new_id("card"),
                 corkboard_id=corkboard_id,
@@ -156,6 +184,18 @@ class CorkboardService:
                 y=y,
             )
             session.add(card)
+            session.flush()
+            return _card_dict(card)
+
+    def update_card_position(self, corkboard_id, card_id, *, x, y):
+        with self.database.session() as session:
+            if session.get(Corkboard, corkboard_id) is None:
+                raise ValueError(f"Unknown Corkboard: {corkboard_id}")
+            card = session.get(CorkboardCard, card_id)
+            if card is None or card.corkboard_id != corkboard_id:
+                raise ValueError("Card does not belong to the Corkboard")
+            card.x = min(max(int(x), 0), 100)
+            card.y = min(max(int(y), 0), 100)
             session.flush()
             return _card_dict(card)
 
