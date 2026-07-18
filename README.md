@@ -109,7 +109,7 @@ docker compose run --rm sourcery \
 
 [`cases/nara-iscap-2014-030/seed.json`](cases/nara-iscap-2014-030/seed.json) contains one approved seven-page NARA scan and no discovery rule. Ingest it normally, keep the worker running until Case Pulse reports no queued, leased, retrying, or failed OCR jobs, search for `P4Y aircraft frontier`, open Page 1 in Lightbox, and create a structured Finding through `create-finding` or Librarian.
 
-The verifier accepts four arguments or a JSON object with `case_id`, `document_id`, `page_id`, and `finding_path`. The Finding path is relative to `/data/findings`. It reads one Page, one Document, one bounded Finding, bounded search results, Case coverage/Pulse, and the single immutable Asset through streaming SHA-256; stdout is exactly one JSON receipt.
+The verifier accepts four arguments or a JSON object with `case_id`, `document_id`, `page_id`, and `finding_path`. The Finding path is relative to `/data/findings`; raw, derived, and Findings roots come from the same application settings used by the worker. It reads one bounded seven-Page Document, explicitly retrieves Page 1 plus any actual quarantined Pages, parses one bounded structured Finding, runs bounded searches, checks aggregate coverage/Pulse, and streams the immutable Asset plus selected `text.txt` and `words.tsv`. Canonical `receipt.json` must match the ProcessingRun, Asset/Page/profile/status identity, and all three hashes. Actual quarantined Page text is probed through exact and ordinary search; a Case with none reports zero checked Pages. Stdout is exactly one sanitized JSON receipt, including for ordinary service failures.
 
 ```bash
 docker compose run --rm sourcery \
