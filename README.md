@@ -2,7 +2,7 @@
 
 Sources plus sorcery: a private, agent-first primary-source knowledge engine.
 
-The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder contains the proven M0/M1 evidence chain plus the M2A overnight-spine implementation. Approved feeds now create PostgreSQL-leased work for a resource-bounded worker; immutable intake, page extraction, search, Lightbox, Findings, Corkboard, and edge review retain their existing contracts.
+The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder contains the proven M0/M1 evidence chain, M2A overnight spine, and M2B selective-OCR implementation. Approved feeds and page-level OCR use PostgreSQL-leased work in the same resource-bounded worker; immutable intake, search, Lightbox, Findings, Corkboard, and edge review retain their existing contracts.
 
 ## Current topology
 
@@ -13,13 +13,14 @@ browser -----------> FastAPI / Lightbox
                          |
 manual intake --> Docarr + Papermill --> PostgreSQL 16
 approved feed --> leased worker --------> jobs + page FTS
+scan page -----> CPU Tesseract ---------> derived OCR receipt
                          |
                     immutable PDFs
                          |
                     Findings Markdown (canonical; database is a search cache)
 ```
 
-There are two application process types from one image: `sourcery` serves FastAPI/MCP and `worker` runs Docarr/Papermill jobs. An isolated `postgres` is both system of record and durable job queue. There is no Redis, Celery, Kafka, vector database, separate search service, OCR service, or model dependency in M2A.
+There are two application process types from one image: `sourcery` serves FastAPI/MCP and `worker` runs Docarr/Papermill/OCR jobs. An isolated `postgres` is both system of record and durable job queue. Tesseract runs CPU-only in the worker, one page at a time; there is no Redis, Celery, Kafka, vector database, separate search/OCR service, or model dependency in M2B.
 
 ## Data boundaries
 
@@ -27,9 +28,12 @@ There are two application process types from one image: `sourcery` serves FastAP
 |---|---|---|---|
 | PostgreSQL and indexes | `/var/lib/postgresql/data` | named volume `sourcery-postgres` | `/mnt/cache/sourcery-hot/postgres` |
 | Immutable originals | `/data/raw` | `./var/raw` | `/mnt/disk9/sourcery/raw` |
+| Durable derived OCR | `/data/derived` | `./var/derived` | `/mnt/disk9/sourcery/derived` |
 | Canonical Findings | `/data/findings` | `./findings` | `/mnt/disk9/sourcery/findings` plus Git |
 
 Assets use `sha256/aa/bb/<digest>.pdf`, are published atomically, and are mode `0444`. Captures retain the acquisition URL, referrer, timestamp, selected HTTP metadata, collector version, status, and error. Findings are mode `0644` Markdown with YAML front matter and are written atomically.
+
+Derived OCR is durable working state but remains rebuildable from an immutable Asset plus the recorded processing profile. The web and worker mount the same `/data/derived`; matching `text.txt`, `words.tsv`, and `receipt.json` bytes are reused, while a hash conflict fails closed. Derived files never replace or extend the provenance chain of the original PDF.
 
 ## Local start
 
@@ -37,6 +41,7 @@ Assets use `sha256/aa/bb/<digest>.pdf`, are published atomically, and are mode `
 cd /Users/jeff/Development/Jefflix/Sourcery
 cp .env.example .env
 # Replace SOURCERY_POSTGRES_PASSWORD in .env with a local random value.
+mkdir -p var/raw var/derived findings
 docker compose build
 docker compose up -d postgres
 docker compose run --rm sourcery alembic upgrade head
@@ -63,6 +68,61 @@ docker compose run --rm sourcery \
 ```
 
 The ingestion command is idempotent by successful capture URL. It reuses processed Documents and reprocesses acquired-but-unprocessed ones.
+
+## Selective OCR operation
+
+Native extraction classifies every PDF Page into one of seven states:
+
+| State | Ordinary search behavior |
+|---|---|
+| `unclassified` | excluded until deliberate reclassification |
+| `native_searchable` | searches normalized native PDF text |
+| `ocr_searchable` | searches accepted Tesseract text |
+| `ocr_pending` | excluded while a durable page job is queued or leased |
+| `ocr_quarantined` | retained for inspection but excluded from normal search |
+| `ocr_failed` | excluded and surfaced in coverage/Pulse |
+| `blank` | intentionally excluded; not treated as a failure |
+
+Reclassifying reads immutable originals and preserves Page IDs, citations, OCR history, and existing accepted OCR. Preview the status transition before scheduling work:
+
+```bash
+docker compose run --rm sourcery \
+  python -m sourcery.cli reclassify-case CASE_ID
+
+docker compose run --rm sourcery \
+  python -m sourcery.cli reclassify-case CASE_ID --enqueue-ocr
+```
+
+To request controlled reprocessing of one Page, supply a short reason. The normal request reuses an equivalent current-profile job; `--force` creates a new high-priority receipt without deleting prior runs or artifacts:
+
+```bash
+docker compose run --rm sourcery \
+  python -m sourcery.cli request-reprocessing PAGE_ID \
+  --reason "Recheck the exact-page citation"
+
+docker compose run --rm sourcery \
+  python -m sourcery.cli request-reprocessing PAGE_ID \
+  --reason "Repeat with the current profile" --force
+```
+
+### NARA exact-page gate
+
+[`cases/nara-iscap-2014-030/seed.json`](cases/nara-iscap-2014-030/seed.json) contains one approved seven-page NARA scan and no discovery rule. Ingest it normally, keep the worker running until Case Pulse reports no queued, leased, retrying, or failed OCR jobs, search for `P4Y aircraft frontier`, open Page 1 in Lightbox, and create a structured Finding through `create-finding` or Librarian.
+
+The verifier accepts four arguments or a JSON object with `case_id`, `document_id`, `page_id`, and `finding_path`. The Finding path is relative to `/data/findings`. It reads one Page, one Document, one bounded Finding, bounded search results, Case coverage/Pulse, and the single immutable Asset through streaming SHA-256; stdout is exactly one JSON receipt.
+
+```bash
+docker compose run --rm sourcery \
+  python -m sourcery.cli ingest-manifest \
+  cases/nara-iscap-2014-030/seed.json
+
+docker compose run --rm sourcery \
+  python -m sourcery.cli pulse CASE_ID
+
+docker compose run --rm sourcery \
+  python scripts/verify-selective-ocr.py \
+  CASE_ID DOCUMENT_ID PAGE_ID cases/CASE_SLUG/findings/FINDING_ID.md
+```
 
 ## Run the approved overnight feed
 
@@ -127,7 +187,7 @@ docker compose run --rm sourcery alembic check
 docker compose config --quiet
 ```
 
-The 81-test suite covers the original evidence chain plus approved feed validation, cursor-bounded Federal Register discovery, PostgreSQL lease recovery/retries, idempotent worker dispatch, complete source-title preservation, Case-scoped integrity verification, honest Case Pulse aggregates, and MCP/HTTP/CLI exposure.
+The suite covers the original evidence chain plus approved feed validation, cursor-bounded Federal Register discovery, PostgreSQL lease recovery/retries, idempotent worker dispatch, selective OCR classification/artifacts/search, complete source-title preservation, Case-scoped integrity verification, honest Case Pulse aggregates, and MCP/HTTP/CLI exposure.
 
 ## Live Jefflix deployment
 
@@ -138,10 +198,11 @@ The LAN-only M0 service is live at `http://192.168.0.136:8777` through the Compo
 | Project source | `/mnt/cache/sourcery-hot/project` |
 | PostgreSQL | `/mnt/cache/sourcery-hot/postgres` |
 | Immutable Assets | `/mnt/disk9/sourcery/raw` |
+| Durable derived OCR | `/mnt/disk9/sourcery/derived` |
 | Canonical Findings | `/mnt/disk9/sourcery/findings` |
 | Verified backups | `/mnt/disk9/sourcery/backups` |
 
-The box-only `.env` is mode 600. PostgreSQL has no published port, and Sourcery is absent from the public proxy/tunnel. See the runbook for the placement correction and recoverable cache staging snapshot.
+The box-only `.env` is mode 600 and must set `SOURCERY_DERIVED_PATH=/mnt/disk9/sourcery/derived` before M2B deployment. PostgreSQL has no published port, the worker has no published port, and Sourcery is absent from the public proxy/tunnel. See the runbook for the storage preflight, placement correction, and recoverable cache staging snapshot. The path documents intended M2B placement; live completion still requires the runbook's dated deployment and proof receipts.
 
 The first live Corkboard is [`First red string`](http://192.168.0.136:8777/corkboard/board_27cbe109-16d2-466e-83b4-3807e6037d2f). It remains the original read-only acceptance receipt. The interactive acceptance surface is [`Interactive acceptance`](http://192.168.0.136:8777/corkboard/board_76df091c-5d8e-40cb-bdb6-6be1c5d96ddc).
 
@@ -164,8 +225,7 @@ The live acceptance edge is now version 2 `evidenced/solid`. Proposal `proposal_
 
 ## Current limitations
 
-- M0 only accepts approved PDF URLs through the manifest/CLI path.
-- Pages without embedded text remain visible as `empty_needs_ocr`; OCR is intentionally deferred.
+- Manual PDF intake still accepts only approved URLs through the manifest/CLI path.
 - One page-sized Passage is used for each searchable page.
 - Lightbox relies on the browser's native PDF renderer.
 - Findings can be created but not updated through MCP yet.
@@ -173,7 +233,7 @@ The live acceptance edge is now version 2 `evidenced/solid`. Proposal `proposal_
 - New boards and Entities still come from Librarian/agent tools; the browser pins Pages to existing boards and manipulates existing cards.
 - Pull the Thread records bounded PostgreSQL searches only; it does not crawl, call a model, synthesize an answer, or change hypothesis status.
 - M2A polls one Federal Register connector and processes one job at a time; additional connectors and multi-worker lease heartbeats remain later work.
-- Pages without embedded text remain queued conceptually for OCR, but selective OCR, confidence scoring, quarantine promotion, GPU leasing, and transcription are intentionally the next phase.
+- Selective printed-text OCR is CPU-only; handwriting, difficult vision-language extraction, table reconstruction, confidence-based quarantine promotion, GPU leasing, and transcription remain later work.
 - Backup/restore is proven manually; scheduled backups and automated integrity sweeps remain later work.
 
 When this tree is embedded in the parent Jefflix operations checkout, the live-state boundary and deployment record live at `docs/sourcery.md` and `runbooks/05-sourcery-first-spell.md` in that parent repository.
