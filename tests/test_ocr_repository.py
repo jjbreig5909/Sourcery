@@ -3,10 +3,14 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import func, select
 
-from sourcery.models import Asset, Capture, Case, Document, Page, Passage, ProcessingRun, Source
+from sourcery.jobs import JobQueue, LeaseLost
+from sourcery.models import Asset, Capture, Case, Document, Job, Page, Passage, ProcessingRun, Source
 from sourcery.ocr import OcrResult
 from sourcery.ocr_artifacts import ArtifactReceipt
 from sourcery.repository import Repository
+
+
+JOB_NOW = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture
@@ -79,6 +83,21 @@ def pending_page(database):
 
 
 @pytest.fixture
+def leased_ocr_job(database, pending_page):
+    queue = JobQueue(database)
+    job = queue.enqueue_ocr_page(
+        page_id=pending_page.id,
+        case_id="case_ocr_persistence",
+        source_id="source_ocr_persistence",
+        profile_hash="profile-fixture",
+        reason="suspect_embedded_text",
+    )
+    with database.session() as session:
+        session.get(Job, job["id"]).available_at = JOB_NOW
+    return queue.claim(worker_id="repository-worker", lease_seconds=300, now=JOB_NOW)
+
+
+@pytest.fixture
 def ocr_result():
     return OcrResult(
         text="Frontier evidence makes this page searchable.",
@@ -123,11 +142,13 @@ def _configuration():
 
 
 def test_accepted_ocr_selects_text_and_rebuilds_one_passage(
-    repository, database, pending_page, ocr_result, receipt
+    repository, database, pending_page, leased_ocr_job, ocr_result, receipt
 ):
     started_at = datetime.now(timezone.utc)
-    repository.record_ocr_success(
+    completed = repository.record_ocr_success(
         pending_page.id,
+        job_id=leased_ocr_job["id"],
+        worker_id="repository-worker",
         result=ocr_result,
         receipt=receipt,
         configuration=_configuration(),
@@ -145,14 +166,23 @@ def test_accepted_ocr_selects_text_and_rebuilds_one_passage(
     assert page["text"] == ocr_result.text
     assert passage_count == 1
     assert repository.search(case_id=page["case_id"], query="frontier", limit=10)[0]["page_id"] == pending_page.id
+    assert completed["state"] == "succeeded"
+    assert completed["result"] == {
+        "outcome": "ocr_processed",
+        "page_id": pending_page.id,
+        "quality_status": "ocr_searchable",
+        "ocr_artifact_path": receipt.relative_path,
+    }
 
 
 def test_quarantined_ocr_is_retained_but_not_searchable(
-    repository, pending_page, quarantined_result, receipt
+    repository, pending_page, leased_ocr_job, quarantined_result, receipt
 ):
     started_at = datetime.now(timezone.utc)
     repository.record_ocr_success(
         pending_page.id,
+        job_id=leased_ocr_job["id"],
+        worker_id="repository-worker",
         result=quarantined_result,
         receipt=receipt,
         configuration=_configuration(),
@@ -193,12 +223,16 @@ def test_ocr_attempt_failure_keeps_page_pending_until_terminal(repository, pendi
     assert failed_runs == 1
 
 
-def test_ocr_success_preserves_the_observed_attempt_times(repository, pending_page, ocr_result, receipt, database):
+def test_ocr_success_preserves_the_observed_attempt_times(
+    repository, pending_page, leased_ocr_job, ocr_result, receipt, database
+):
     started_at = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
     completed_at = started_at + timedelta(seconds=4)
 
     repository.record_ocr_success(
         pending_page.id,
+        job_id=leased_ocr_job["id"],
+        worker_id="repository-worker",
         result=ocr_result,
         receipt=receipt,
         configuration=_configuration(),
@@ -210,6 +244,44 @@ def test_ocr_success_preserves_the_observed_attempt_times(repository, pending_pa
         run = session.scalar(select(ProcessingRun).where(ProcessingRun.page_id == pending_page.id))
     assert run.started_at == started_at
     assert run.completed_at == completed_at
+
+
+def test_stale_ocr_success_cannot_override_expired_final_lease(
+    repository, database, pending_page, leased_ocr_job, ocr_result, receipt
+):
+    with database.session() as session:
+        job = session.get(Job, leased_ocr_job["id"])
+        job.attempts = job.max_attempts
+
+    recovered_at = JOB_NOW + timedelta(seconds=301)
+    assert repository.recover_expired_terminal_ocr_jobs(now=recovered_at) == 1
+
+    with pytest.raises(LeaseLost):
+        repository.record_ocr_success(
+            pending_page.id,
+            job_id=leased_ocr_job["id"],
+            worker_id="repository-worker",
+            result=ocr_result,
+            receipt=receipt,
+            configuration=_configuration(),
+            started_at=JOB_NOW,
+            completed_at=recovered_at + timedelta(seconds=1),
+        )
+
+    with database.session() as session:
+        job = session.get(Job, leased_ocr_job["id"])
+        passage_count = session.scalar(
+            select(func.count()).select_from(Passage).where(Passage.page_id == pending_page.id)
+        )
+        success_count = session.scalar(
+            select(func.count())
+            .select_from(ProcessingRun)
+            .where(ProcessingRun.page_id == pending_page.id, ProcessingRun.outcome == "succeeded")
+        )
+    assert job.state == "failed"
+    assert repository.get_page(pending_page.id)["quality_status"] == "ocr_failed"
+    assert passage_count == 0
+    assert success_count == 0
 
 
 def test_ocr_failure_preserves_the_observed_attempt_times(repository, pending_page, database):

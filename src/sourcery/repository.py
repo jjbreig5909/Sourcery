@@ -285,6 +285,8 @@ class Repository:
         self,
         page_id: str,
         *,
+        job_id: str,
+        worker_id: str,
         result: OcrResult,
         receipt: ArtifactReceipt,
         configuration: dict,
@@ -292,6 +294,15 @@ class Repository:
         completed_at: datetime,
     ) -> dict:
         with self.database.session() as session:
+            job = session.scalar(select(Job).where(Job.id == job_id).with_for_update())
+            if job is None:
+                raise KeyError(f"Unknown job: {job_id}")
+            if job.kind != "ocr_page":
+                raise ValueError(f"Job {job_id} is not an OCR page job")
+            if job.state != "leased" or job.lease_owner != worker_id:
+                raise LeaseLost(f"{worker_id} does not own the active lease for {job_id}")
+            if job.payload.get("page_id") != page_id:
+                raise ValueError(f"OCR job {job_id} does not belong to page {page_id}")
             row = session.execute(
                 select(Page, Document)
                 .join(Document, Document.id == Page.document_id)
@@ -350,11 +361,22 @@ class Repository:
                     completed_at=completed_at,
                 )
             )
-            return {
+            result_payload = {
+                "outcome": "ocr_processed",
                 "page_id": page.id,
                 "quality_status": page.quality_status,
                 "ocr_artifact_path": page.ocr_artifact_path,
             }
+            job.state = "succeeded"
+            job.result = result_payload
+            job.last_error = None
+            job.lease_owner = None
+            job.leased_at = None
+            job.leased_until = None
+            job.completed_at = completed_at
+            job.updated_at = completed_at
+            session.flush()
+            return _job_dict(job)
 
     def record_ocr_attempt_failure(
         self,

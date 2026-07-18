@@ -221,6 +221,16 @@ def test_expired_ocr_lease_is_recovered_once_and_persisted_once(database, queue,
     page = repository.get_page(pending_page["id"])
     assert completed["state"] == "succeeded"
     assert completed["attempts"] == 2
+    assert completed["result"] == {
+        "outcome": "ocr_processed",
+        "page_id": pending_page["id"],
+        "quality_status": "ocr_searchable",
+        "ocr_artifact_path": "ocr/fixture/page-0001/profile",
+    }
+    assert completed["completed_at"] is not None
+    assert completed["lease_owner"] is None
+    assert completed["leased_at"] is None
+    assert completed["leased_until"] is None
     assert page["quality_status"] == "ocr_searchable"
     assert page_count == 1
     assert passage_count == 1
@@ -300,6 +310,31 @@ def test_ocr_profile_validation_does_not_record_an_attempt(database, queue, pend
         ).all()
     assert runs == []
     assert runner.calls == []
+
+
+def test_final_profile_validation_failure_uses_engine_error(database, queue, pending_page, ocr_result):
+    repository = Repository(database)
+    runner = FakeRunner(result=ocr_result)
+    worker = _worker(queue, repository, pending_page, runner)
+    job = _enqueue(database, queue, pending_page, "different-profile")
+    set_attempts_for_test(database, job["id"], job["max_attempts"] - 1)
+
+    assert worker.run_once(now=NOW)["state"] == "failed"
+    page = repository.get_page(pending_page["id"])
+    assert page["quality_signals"]["ocr_terminal_warning"] == "ocr_engine_error"
+
+
+def test_runner_filesystem_error_uses_engine_error(database, queue, pending_page):
+    repository = Repository(database)
+    runner = FakeRunner(error=FileNotFoundError("renderer input disappeared"))
+    worker = _worker(queue, repository, pending_page, runner)
+    _enqueue(database, queue, pending_page, runner.profile.profile_hash)
+
+    assert worker.run_once(now=NOW)["state"] == "queued"
+
+    with database.session() as session:
+        run = session.scalar(select(ProcessingRun).where(ProcessingRun.page_id == pending_page["id"]))
+    assert run.warnings[0] == "ocr_engine_error"
 
 
 @pytest.mark.parametrize(

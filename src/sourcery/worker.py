@@ -10,7 +10,7 @@ from sourcery.database import Database
 from sourcery.extract import PdfExtractor
 from sourcery.federal_register import FederalRegisterConnector
 from sourcery.intake import IntakeService
-from sourcery.jobs import JobQueue
+from sourcery.jobs import JobQueue, LeaseLost
 from sourcery.ocr import OcrEngineError, OcrProfile, OcrRunner
 from sourcery.ocr_artifacts import OcrArtifactIntegrityError, OcrArtifactStore
 from sourcery.repository import Repository
@@ -19,15 +19,29 @@ from sourcery.repository import Repository
 SUPPORTED_JOB_KINDS = ("poll_federal_register", "ingest_pdf", "ocr_page")
 
 
-def _ocr_failure_code(error: Exception) -> str:
+class OcrAttemptFailure(RuntimeError):
+    def __init__(self, warning_code: str, detail: str):
+        super().__init__(detail)
+        self.warning_code = warning_code
+
+
+def _runner_failure_code(error: Exception) -> str:
     if isinstance(error, OcrEngineError):
         return error.code if error.code in {"ocr_timeout", "ocr_engine_error"} else "ocr_engine_error"
+    return "ocr_engine_error"
+
+
+def _artifact_failure_code(error: Exception) -> str:
     if isinstance(error, OcrArtifactIntegrityError):
         return "ocr_artifact_integrity"
     if isinstance(error, OSError):
         return "ocr_artifact_missing"
-    if isinstance(error, (ValueError, KeyError)):
-        return "suspect_embedded_text"
+    return "ocr_engine_error"
+
+
+def _ocr_terminal_failure_code(error: Exception) -> str:
+    if isinstance(error, OcrAttemptFailure):
+        return error.warning_code
     return "ocr_engine_error"
 
 
@@ -74,17 +88,21 @@ class Worker:
             return None
         try:
             result = self._dispatch(job, now=now)
+        except LeaseLost:
+            raise
         except Exception as error:
             if job["kind"] == "ocr_page":
                 return self.repository.fail_ocr_job(
                     job["id"],
                     worker_id=self.worker_id,
                     error=str(error),
-                    warning_code=_ocr_failure_code(error),
+                    warning_code=_ocr_terminal_failure_code(error),
                     now=now,
                 )
             failed = self.queue.fail(job["id"], worker_id=self.worker_id, error=str(error), now=now)
             return failed
+        if job["kind"] == "ocr_page":
+            return result
         return self.queue.succeed(job["id"], worker_id=self.worker_id, result=result, now=now)
 
     def run_forever(self) -> None:
@@ -184,31 +202,47 @@ class Worker:
         started_at = datetime.now(timezone.utc)
         try:
             result = self.ocr_runner.run(raw_path, page["page_number"])
-            receipt = self.ocr_artifact_store.publish(
-                page["asset_sha256"], page["page_number"], profile, result
-            )
         except Exception as error:
+            code = _runner_failure_code(error)
             self.repository.record_ocr_attempt_failure(
                 page["page_id"],
                 tool="tesseract",
                 version=getattr(self.ocr_runner, "engine_version", "unknown"),
                 configuration=configuration,
-                code=_ocr_failure_code(error),
+                code=code,
                 detail=str(error),
                 started_at=started_at,
                 completed_at=datetime.now(timezone.utc),
             )
-            raise
+            raise OcrAttemptFailure(code, str(error)) from error
+        try:
+            receipt = self.ocr_artifact_store.publish(
+                page["asset_sha256"], page["page_number"], profile, result
+            )
+        except Exception as error:
+            code = _artifact_failure_code(error)
+            self.repository.record_ocr_attempt_failure(
+                page["page_id"],
+                tool="tesseract",
+                version=getattr(self.ocr_runner, "engine_version", "unknown"),
+                configuration=configuration,
+                code=code,
+                detail=str(error),
+                started_at=started_at,
+                completed_at=datetime.now(timezone.utc),
+            )
+            raise OcrAttemptFailure(code, str(error)) from error
         completed_at = datetime.now(timezone.utc)
-        stored = self.repository.record_ocr_success(
+        return self.repository.record_ocr_success(
             page["page_id"],
+            job_id=job["id"],
+            worker_id=self.worker_id,
             result=result,
             receipt=receipt,
             configuration=configuration,
             started_at=started_at,
             completed_at=completed_at,
         )
-        return {"outcome": "ocr_processed", **stored}
 
 
 def build_worker(settings) -> Worker:
