@@ -273,7 +273,7 @@ class EdgeRevisionProposal(Base):
     proposed_style: Mapped[str] = mapped_column(String(40), nullable=False)
     rationale: Mapped[str] = mapped_column(Text, nullable=False)
     inference: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    author: Mapped[str] = mapped_column(String(200), nullable=False)
+    authoring_agent: Mapped[str] = mapped_column(String(200), nullable=False)
     authoring_model: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
