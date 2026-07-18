@@ -2,7 +2,7 @@ import os
 import signal
 import socket
 from dataclasses import asdict
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from threading import Event
 
@@ -17,6 +17,18 @@ from sourcery.repository import Repository
 
 
 SUPPORTED_JOB_KINDS = ("poll_federal_register", "ingest_pdf", "ocr_page")
+
+
+def _ocr_failure_code(error: Exception) -> str:
+    if isinstance(error, OcrEngineError):
+        return error.code if error.code in {"ocr_timeout", "ocr_engine_error"} else "ocr_engine_error"
+    if isinstance(error, OcrArtifactIntegrityError):
+        return "ocr_artifact_integrity"
+    if isinstance(error, OSError):
+        return "ocr_artifact_missing"
+    if isinstance(error, (ValueError, KeyError)):
+        return "suspect_embedded_text"
+    return "ocr_engine_error"
 
 
 class Worker:
@@ -49,6 +61,8 @@ class Worker:
         self._stop = Event()
 
     def run_once(self, *, now=None) -> dict | None:
+        now = now or datetime.now(timezone.utc)
+        self.repository.recover_expired_terminal_ocr_jobs(now=now)
         self.queue.schedule_due_feeds(now=now)
         job = self.queue.claim(
             worker_id=self.worker_id,
@@ -61,11 +75,15 @@ class Worker:
         try:
             result = self._dispatch(job, now=now)
         except Exception as error:
-            failed = self.queue.fail(job["id"], worker_id=self.worker_id, error=str(error), now=now)
-            if job["kind"] == "ocr_page" and failed["state"] == "failed":
-                self.repository.mark_ocr_terminal_failure(
-                    job["payload"]["page_id"], warning_code="ocr_job_failed"
+            if job["kind"] == "ocr_page":
+                return self.repository.fail_ocr_job(
+                    job["id"],
+                    worker_id=self.worker_id,
+                    error=str(error),
+                    warning_code=_ocr_failure_code(error),
+                    now=now,
                 )
+            failed = self.queue.fail(job["id"], worker_id=self.worker_id, error=str(error), now=now)
             return failed
         return self.queue.succeed(job["id"], worker_id=self.worker_id, result=result, now=now)
 
@@ -163,36 +181,32 @@ class Worker:
         if not raw_path.is_relative_to(raw_dir):
             raise ValueError("OCR asset path escapes the raw directory")
         configuration = {"profile_hash": profile.profile_hash, **asdict(profile)}
+        started_at = datetime.now(timezone.utc)
         try:
             result = self.ocr_runner.run(raw_path, page["page_number"])
             receipt = self.ocr_artifact_store.publish(
                 page["asset_sha256"], page["page_number"], profile, result
             )
-        except OcrEngineError as error:
+        except Exception as error:
             self.repository.record_ocr_attempt_failure(
                 page["page_id"],
                 tool="tesseract",
                 version=getattr(self.ocr_runner, "engine_version", "unknown"),
                 configuration=configuration,
-                code=error.code,
-                detail=error.detail,
-            )
-            raise
-        except (OcrArtifactIntegrityError, OSError) as error:
-            self.repository.record_ocr_attempt_failure(
-                page["page_id"],
-                tool="tesseract",
-                version=getattr(self.ocr_runner, "engine_version", "unknown"),
-                configuration=configuration,
-                code="ocr_artifact_error",
+                code=_ocr_failure_code(error),
                 detail=str(error),
+                started_at=started_at,
+                completed_at=datetime.now(timezone.utc),
             )
             raise
+        completed_at = datetime.now(timezone.utc)
         stored = self.repository.record_ocr_success(
             page["page_id"],
             result=result,
             receipt=receipt,
             configuration=configuration,
+            started_at=started_at,
+            completed_at=completed_at,
         )
         return {"outcome": "ocr_processed", **stored}
 

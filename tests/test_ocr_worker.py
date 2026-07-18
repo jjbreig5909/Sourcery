@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sourcery.jobs import JobQueue
 from sourcery.models import Asset, Capture, Case, Document, Job, Page, Passage, ProcessingRun, Source
 from sourcery.ocr import OcrEngineError, OcrProfile, OcrResult
-from sourcery.ocr_artifacts import ArtifactReceipt
+from sourcery.ocr_artifacts import ArtifactReceipt, OcrArtifactIntegrityError
 from sourcery.repository import Repository
 from sourcery.worker import Worker
 
@@ -30,15 +30,18 @@ class FakeRunner:
 
 
 class FakeArtifactStore:
-    def __init__(self, receipt=None):
+    def __init__(self, receipt=None, error=None):
         self.receipt = receipt or ArtifactReceipt(
             relative_path="ocr/fixture/page-0001/profile",
             text_sha256="b" * 64,
             tsv_sha256="c" * 64,
             receipt_sha256="d" * 64,
         )
+        self.error = error
 
     def publish(self, asset_sha256, page_number, profile, result):
+        if self.error:
+            raise self.error
         return self.receipt
 
 
@@ -137,7 +140,7 @@ def queue(database):
     return JobQueue(database)
 
 
-def _worker(queue, repository, pending_page, runner, *, worker_id="worker-fixture"):
+def _worker(queue, repository, pending_page, runner, *, artifact_store=None, worker_id="worker-fixture"):
     return Worker(
         queue=queue,
         repository=repository,
@@ -145,7 +148,7 @@ def _worker(queue, repository, pending_page, runner, *, worker_id="worker-fixtur
         extractor=None,
         connector=None,
         ocr_runner=runner,
-        ocr_artifact_store=FakeArtifactStore(),
+        ocr_artifact_store=artifact_store or FakeArtifactStore(),
         raw_dir=pending_page["raw_dir"],
         worker_id=worker_id,
         lease_seconds=300,
@@ -222,3 +225,104 @@ def test_expired_ocr_lease_is_recovered_once_and_persisted_once(database, queue,
     assert page_count == 1
     assert passage_count == 1
     assert success_count == 1
+
+
+def test_expired_final_ocr_lease_marks_page_failed(database, queue, pending_page, ocr_result):
+    repository = Repository(database)
+    runner = FakeRunner(result=ocr_result)
+    worker = _worker(queue, repository, pending_page, runner)
+    job = _enqueue(database, queue, pending_page, runner.profile.profile_hash)
+
+    claimed = queue.claim(worker_id="crashed-worker", lease_seconds=300, now=NOW)
+    set_attempts_for_test(database, claimed["id"], job["max_attempts"])
+
+    assert worker.run_once(now=NOW + timedelta(seconds=301)) is None
+
+    with database.session() as session:
+        terminal_job = session.get(Job, job["id"])
+    assert terminal_job.state == "failed"
+    page = repository.get_page(pending_page["id"])
+    assert page["quality_status"] == "ocr_failed"
+    assert page["quality_signals"]["ocr_terminal_warning"] == "ocr_engine_error"
+
+
+def test_terminal_ocr_failure_updates_job_and_page_in_one_repository_boundary(
+    database, queue, pending_page
+):
+    repository = Repository(database)
+    job = _enqueue(database, queue, pending_page, OcrProfile().profile_hash)
+    claimed = queue.claim(worker_id="worker-fixture", lease_seconds=300, now=NOW)
+    set_attempts_for_test(database, claimed["id"], job["max_attempts"])
+
+    terminal = repository.fail_ocr_job(
+        claimed["id"],
+        worker_id="worker-fixture",
+        error="fixture final failure",
+        warning_code="ocr_engine_error",
+        now=NOW,
+    )
+
+    assert terminal["state"] == "failed"
+    page = repository.get_page(pending_page["id"])
+    assert page["quality_status"] == "ocr_failed"
+    assert page["quality_signals"]["ocr_terminal_warning"] == "ocr_engine_error"
+
+
+def test_unexpected_ocr_runner_failure_records_one_timed_attempt(database, queue, pending_page):
+    repository = Repository(database)
+    runner = FakeRunner(error=IndexError("page fixture failure"))
+    worker = _worker(queue, repository, pending_page, runner)
+    _enqueue(database, queue, pending_page, runner.profile.profile_hash)
+
+    assert worker.run_once(now=NOW)["state"] == "queued"
+
+    with database.session() as session:
+        runs = session.scalars(
+            select(ProcessingRun).where(ProcessingRun.page_id == pending_page["id"])
+        ).all()
+    assert len(runs) == 1
+    assert runs[0].outcome == "failed"
+    assert runs[0].warnings[0] == "ocr_engine_error"
+    assert runs[0].started_at < runs[0].completed_at
+
+
+def test_ocr_profile_validation_does_not_record_an_attempt(database, queue, pending_page, ocr_result):
+    repository = Repository(database)
+    runner = FakeRunner(result=ocr_result)
+    worker = _worker(queue, repository, pending_page, runner)
+    _enqueue(database, queue, pending_page, "different-profile")
+
+    assert worker.run_once(now=NOW)["state"] == "queued"
+
+    with database.session() as session:
+        runs = session.scalars(
+            select(ProcessingRun).where(ProcessingRun.page_id == pending_page["id"])
+        ).all()
+    assert runs == []
+    assert runner.calls == []
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_code"),
+    [
+        (OcrArtifactIntegrityError("receipt conflict"), "ocr_artifact_integrity"),
+        (FileNotFoundError("artifact root unavailable"), "ocr_artifact_missing"),
+    ],
+)
+def test_artifact_failures_use_approved_codes(database, queue, pending_page, ocr_result, error, expected_code):
+    repository = Repository(database)
+    runner = FakeRunner(result=ocr_result)
+    worker = _worker(
+        queue,
+        repository,
+        pending_page,
+        runner,
+        artifact_store=FakeArtifactStore(error=error),
+    )
+    _enqueue(database, queue, pending_page, runner.profile.profile_hash)
+
+    assert worker.run_once(now=NOW)["state"] == "queued"
+
+    with database.session() as session:
+        run = session.scalar(select(ProcessingRun).where(ProcessingRun.page_id == pending_page["id"]))
+    assert run.warnings[0] == expected_code

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import func, select
@@ -125,8 +125,14 @@ def _configuration():
 def test_accepted_ocr_selects_text_and_rebuilds_one_passage(
     repository, database, pending_page, ocr_result, receipt
 ):
+    started_at = datetime.now(timezone.utc)
     repository.record_ocr_success(
-        pending_page.id, result=ocr_result, receipt=receipt, configuration=_configuration()
+        pending_page.id,
+        result=ocr_result,
+        receipt=receipt,
+        configuration=_configuration(),
+        started_at=started_at,
+        completed_at=datetime.now(timezone.utc),
     )
 
     page = repository.get_page(pending_page.id)
@@ -144,11 +150,14 @@ def test_accepted_ocr_selects_text_and_rebuilds_one_passage(
 def test_quarantined_ocr_is_retained_but_not_searchable(
     repository, pending_page, quarantined_result, receipt
 ):
+    started_at = datetime.now(timezone.utc)
     repository.record_ocr_success(
         pending_page.id,
         result=quarantined_result,
         receipt=receipt,
         configuration=_configuration(),
+        started_at=started_at,
+        completed_at=datetime.now(timezone.utc),
     )
 
     page = repository.get_page(pending_page.id)
@@ -159,6 +168,7 @@ def test_quarantined_ocr_is_retained_but_not_searchable(
 
 
 def test_ocr_attempt_failure_keeps_page_pending_until_terminal(repository, pending_page, database):
+    started_at = datetime.now(timezone.utc)
     repository.record_ocr_attempt_failure(
         pending_page.id,
         tool="tesseract",
@@ -166,6 +176,8 @@ def test_ocr_attempt_failure_keeps_page_pending_until_terminal(repository, pendi
         configuration=_configuration(),
         code="ocr_engine_error",
         detail="fixture failure",
+        started_at=started_at,
+        completed_at=datetime.now(timezone.utc),
     )
     assert repository.get_page(pending_page.id)["quality_status"] == "ocr_pending"
 
@@ -179,3 +191,43 @@ def test_ocr_attempt_failure_keeps_page_pending_until_terminal(repository, pendi
         )
     assert repository.get_page(pending_page.id)["quality_status"] == "ocr_failed"
     assert failed_runs == 1
+
+
+def test_ocr_success_preserves_the_observed_attempt_times(repository, pending_page, ocr_result, receipt, database):
+    started_at = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
+    completed_at = started_at + timedelta(seconds=4)
+
+    repository.record_ocr_success(
+        pending_page.id,
+        result=ocr_result,
+        receipt=receipt,
+        configuration=_configuration(),
+        started_at=started_at,
+        completed_at=completed_at,
+    )
+
+    with database.session() as session:
+        run = session.scalar(select(ProcessingRun).where(ProcessingRun.page_id == pending_page.id))
+    assert run.started_at == started_at
+    assert run.completed_at == completed_at
+
+
+def test_ocr_failure_preserves_the_observed_attempt_times(repository, pending_page, database):
+    started_at = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
+    completed_at = started_at + timedelta(seconds=4)
+
+    repository.record_ocr_attempt_failure(
+        pending_page.id,
+        tool="tesseract",
+        version="5.5.0",
+        configuration=_configuration(),
+        code="ocr_engine_error",
+        detail="fixture failure",
+        started_at=started_at,
+        completed_at=completed_at,
+    )
+
+    with database.session() as session:
+        run = session.scalar(select(ProcessingRun).where(ProcessingRun.page_id == pending_page.id))
+    assert run.started_at == started_at
+    assert run.completed_at == completed_at

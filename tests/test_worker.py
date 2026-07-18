@@ -74,6 +74,9 @@ class FakeRepository:
     def find_document_by_url(self, case_id, url):
         return self.existing
 
+    def recover_expired_terminal_ocr_jobs(self, *, now):
+        return 0
+
 
 class FakeIntake:
     def __init__(self):

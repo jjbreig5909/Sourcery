@@ -1,17 +1,29 @@
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import re
 
 from sqlalchemy import delete, func, select
 
 from sourcery.ids import new_id
-from sourcery.models import Asset, Capture, Case, Document, Finding, Page, Passage, ProcessingRun, Source
+from sourcery.jobs import LeaseLost, _job_dict
+from sourcery.models import Asset, Capture, Case, Document, Finding, Job, Page, Passage, ProcessingRun, Source
 from sourcery.ocr import OcrResult
 from sourcery.ocr_artifacts import ArtifactReceipt
 
 
 class ExtractionIntegrityError(RuntimeError):
     pass
+
+
+OCR_WARNING_CODES = {
+    "suspect_embedded_text",
+    "ocr_low_confidence",
+    "ocr_no_machine_readable_text",
+    "ocr_timeout",
+    "ocr_engine_error",
+    "ocr_artifact_missing",
+    "ocr_artifact_integrity",
+}
 
 
 class ExtractionReceipt(dict):
@@ -276,8 +288,9 @@ class Repository:
         result: OcrResult,
         receipt: ArtifactReceipt,
         configuration: dict,
+        started_at: datetime,
+        completed_at: datetime,
     ) -> dict:
-        completed_at = datetime.now(timezone.utc)
         with self.database.session() as session:
             row = session.execute(
                 select(Page, Document)
@@ -333,6 +346,7 @@ class Repository:
                     },
                     outcome="succeeded",
                     warnings=list(result.warnings),
+                    started_at=started_at,
                     completed_at=completed_at,
                 )
             )
@@ -351,6 +365,8 @@ class Repository:
         configuration: dict,
         code: str,
         detail: str,
+        started_at: datetime,
+        completed_at: datetime,
     ) -> None:
         with self.database.session() as session:
             page = session.scalar(select(Page).where(Page.id == page_id).with_for_update())
@@ -368,18 +384,105 @@ class Repository:
                     artifacts={},
                     outcome="failed",
                     warnings=[code, detail],
-                    completed_at=datetime.now(timezone.utc),
+                    started_at=started_at,
+                    completed_at=completed_at,
                 )
             )
+
+    def fail_ocr_job(
+        self,
+        job_id: str,
+        *,
+        worker_id: str,
+        error: str,
+        warning_code: str,
+        now: datetime,
+    ) -> dict:
+        with self.database.session() as session:
+            job = session.scalar(select(Job).where(Job.id == job_id).with_for_update())
+            if job is None:
+                raise KeyError(f"Unknown job: {job_id}")
+            if job.kind != "ocr_page":
+                raise ValueError(f"Job {job_id} is not an OCR page job")
+            if job.state != "leased" or job.lease_owner != worker_id:
+                raise LeaseLost(f"{worker_id} does not own the active lease for {job_id}")
+            job.last_error = error[:8000]
+            job.lease_owner = None
+            job.leased_at = None
+            job.leased_until = None
+            if job.attempts >= job.max_attempts:
+                page = session.scalar(
+                    select(Page).where(Page.id == job.payload["page_id"]).with_for_update()
+                )
+                if page is None:
+                    raise KeyError(f"Unknown page: {job.payload['page_id']}")
+                job.state = "failed"
+                job.completed_at = now
+                self._mark_ocr_terminal_failure(session, page, warning_code=warning_code, now=now)
+            else:
+                backoff_seconds = min(60 * (2 ** (job.attempts - 1)), 3600)
+                job.state = "queued"
+                job.available_at = now + timedelta(seconds=backoff_seconds)
+                job.completed_at = None
+            job.updated_at = now
+            session.flush()
+            return _job_dict(job)
 
     def mark_ocr_terminal_failure(self, page_id: str, *, warning_code: str) -> None:
         with self.database.session() as session:
             page = session.scalar(select(Page).where(Page.id == page_id).with_for_update())
             if page is None:
                 raise KeyError(f"Unknown page: {page_id}")
-            if page.quality_status == "ocr_pending":
-                page.quality_status = "ocr_failed"
-                page.updated_at = datetime.now(timezone.utc)
+            self._mark_ocr_terminal_failure(session, page, warning_code=warning_code)
+
+    def recover_expired_terminal_ocr_jobs(self, *, now: datetime) -> int:
+        recovered = 0
+        with self.database.session() as session:
+            jobs = session.scalars(
+                select(Job)
+                .where(
+                    Job.kind == "ocr_page",
+                    Job.state == "leased",
+                    Job.leased_until < now,
+                    Job.attempts >= Job.max_attempts,
+                )
+                .with_for_update(skip_locked=True)
+            ).all()
+            for job in jobs:
+                page_id = job.payload["page_id"]
+                page = session.scalar(select(Page).where(Page.id == page_id).with_for_update())
+                if page is None:
+                    raise KeyError(f"Unknown page: {page_id}")
+                job.state = "failed"
+                job.last_error = "Job lease expired after the final allowed attempt"
+                job.lease_owner = None
+                job.leased_at = None
+                job.leased_until = None
+                job.completed_at = now
+                job.updated_at = now
+                prior_warning = session.scalar(
+                    select(ProcessingRun.warnings)
+                    .where(ProcessingRun.page_id == page.id, ProcessingRun.outcome == "failed")
+                    .order_by(ProcessingRun.completed_at.desc(), ProcessingRun.started_at.desc())
+                    .limit(1)
+                )
+                warning_code = (
+                    prior_warning[0]
+                    if prior_warning and prior_warning[0] in OCR_WARNING_CODES
+                    else "ocr_engine_error"
+                )
+                self._mark_ocr_terminal_failure(session, page, warning_code=warning_code, now=now)
+                recovered += 1
+        return recovered
+
+    @staticmethod
+    def _mark_ocr_terminal_failure(session, page: Page, *, warning_code: str, now=None) -> None:
+        if warning_code not in OCR_WARNING_CODES:
+            raise ValueError(f"Unsupported OCR warning code: {warning_code}")
+        if page.quality_status == "ocr_pending":
+            page.quality_status = "ocr_failed"
+            page.quality_signals = {**page.quality_signals, "ocr_terminal_warning": warning_code}
+            page.updated_at = now or datetime.now(timezone.utc)
 
     def get_asset(self, sha256: str):
         with self.database.session() as session:
