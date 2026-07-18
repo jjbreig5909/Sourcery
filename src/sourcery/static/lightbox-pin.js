@@ -60,7 +60,7 @@ if (pinPanel) {
       const response = await fetch(`/api/corkboards/${encodeURIComponent(corkboardId)}/pins`, {
         method: "POST",
         headers: { Accept: "application/json", "Content-Type": "application/json" },
-        body: JSON.stringify({ page_id: pageId, x: 10, y: 10 }),
+        body: JSON.stringify({ page_id: pageId, x: 20, y: 36 }),
       });
       const payload = await readJson(response);
       if (!response.ok) throw new Error(errorMessage(payload, "The page could not be pinned."));
