@@ -42,7 +42,9 @@ class OcrArtifactStore:
         )
         final_dir = self.root / relative_path
         if final_dir.exists():
-            return self._load_and_verify(final_dir, relative_path, result)
+            return self._load_and_verify(
+                final_dir, relative_path, asset_sha256, page_number, profile, result
+            )
 
         final_dir.parent.mkdir(parents=True, exist_ok=True)
         temporary_dir = Path(
@@ -82,11 +84,15 @@ class OcrArtifactStore:
                 receipt_sha256=self._sha256(receipt_bytes),
             )
             if final_dir.exists():
-                return self._load_and_verify(final_dir, relative_path, result)
+                return self._load_and_verify(
+                    final_dir, relative_path, asset_sha256, page_number, profile, result
+                )
             try:
                 temporary_dir.replace(final_dir)
             except FileExistsError:
-                return self._load_and_verify(final_dir, relative_path, result)
+                return self._load_and_verify(
+                    final_dir, relative_path, asset_sha256, page_number, profile, result
+                )
             return receipt
         finally:
             if temporary_dir.exists():
@@ -96,6 +102,9 @@ class OcrArtifactStore:
         self,
         final_dir: Path,
         relative_path: Path,
+        asset_sha256: str,
+        page_number: int,
+        profile: OcrProfile,
         result: OcrResult,
     ) -> ArtifactReceipt:
         receipt_path = final_dir / "receipt.json"
@@ -106,6 +115,17 @@ class OcrArtifactStore:
             raise OcrArtifactIntegrityError(f"Unable to read artifact receipt: {error}") from error
         if receipt_bytes != self._canonical_json(payload):
             raise OcrArtifactIntegrityError("receipt.json is not canonical")
+        expected_identity = {
+            "asset_sha256": asset_sha256,
+            "page_number": page_number,
+            "profile_hash": profile.profile_hash,
+            "ocr_profile": asdict(profile),
+        }
+        for field, expected_value in expected_identity.items():
+            if payload.get(field) != expected_value:
+                raise OcrArtifactIntegrityError(
+                    f"receipt.json {field} does not match the publication identity"
+                )
         try:
             text_sha256 = payload["text_sha256"]
             tsv_sha256 = payload["tsv_sha256"]

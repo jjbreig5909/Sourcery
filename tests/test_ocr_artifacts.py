@@ -1,5 +1,6 @@
 import hashlib
 import json
+from dataclasses import asdict
 
 import pytest
 
@@ -48,6 +49,27 @@ def test_existing_artifact_mutation_is_an_integrity_error(tmp_path, searchable_r
         store.publish("a" * 64, 1, OcrProfile(), searchable_result)
 
     assert text_path.read_text(encoding="utf-8") == "tampered"
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    [
+        ("asset_sha256", "b" * 64),
+        ("page_number", 2),
+        ("profile_hash", "0" * 16),
+        ("ocr_profile", asdict(OcrProfile(min_confidence=74.0))),
+    ],
+)
+def test_reuse_rejects_receipt_identity_mismatch(tmp_path, searchable_result, field, replacement):
+    store = OcrArtifactStore(tmp_path)
+    receipt = store.publish("a" * 64, 1, OcrProfile(), searchable_result)
+    receipt_path = tmp_path / receipt.relative_path / "receipt.json"
+    payload = json.loads(receipt_path.read_text(encoding="utf-8"))
+    payload[field] = replacement
+    receipt_path.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+
+    with pytest.raises(OcrArtifactIntegrityError, match=field):
+        store.publish("a" * 64, 1, OcrProfile(), searchable_result)
 
 
 def test_receipt_is_canonical_and_hashes_published_bytes(tmp_path, searchable_result):
