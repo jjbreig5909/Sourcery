@@ -166,6 +166,7 @@ def _verify_artifacts(*, page: dict, selected_run: dict, derived_dir: Path) -> d
         assert receipt.get(field) == expected, f"OCR artifact receipt {field} does not match the Page"
 
     observed_hashes = {}
+    artifact_text = None
     for filename, receipt_field, run_field in (
         ("text.txt", "text_sha256", "text_sha256"),
         ("words.tsv", "tsv_sha256", "tsv_sha256"),
@@ -186,8 +187,44 @@ def _verify_artifacts(*, page: dict, selected_run: dict, derived_dir: Path) -> d
         assert observed_sha256 == run_artifacts.get(run_field), (
             f"OCR artifact {filename} SHA-256 does not match the ProcessingRun"
         )
+        if filename == "text.txt":
+            artifact_text = _read_bounded_text(
+                path,
+                maximum_bytes=MAX_DERIVED_FILE_BYTES,
+                label="OCR artifact text.txt",
+            )
+            assert hashlib.sha256(artifact_text.encode("utf-8")).hexdigest() == observed_sha256, (
+                "OCR artifact text.txt changed while it was being decoded"
+            )
         observed_hashes[receipt_field] = observed_sha256
-    return {**receipt, **observed_hashes, "receipt_sha256": receipt_sha256}
+    assert artifact_text is not None, "OCR artifact text.txt is missing"
+    return {
+        **receipt,
+        **observed_hashes,
+        "receipt_sha256": receipt_sha256,
+        "decoded_text": artifact_text,
+    }
+
+
+def _stored_confidence(value, *, label: str) -> float:
+    assert isinstance(value, (int, float)) and not isinstance(value, bool), f"{label} is not numeric"
+    return round(float(value), 1)
+
+
+def _expected_coverage_statement(coverage: dict) -> str:
+    return (
+        f"Verified scope: {coverage['known_pages']} known pages; "
+        f"{coverage['searchable_pages']} searchable pages "
+        f"({coverage['native_searchable_pages']} native-searchable, "
+        f"{coverage['ocr_searchable_pages']} OCR-searchable); "
+        f"{coverage['pending_ocr_pages']} pending OCR, "
+        f"{coverage['quarantined_ocr_pages']} quarantined OCR, "
+        f"{coverage['failed_ocr_pages']} failed OCR, "
+        f"{coverage['unclassified_pages']} unclassified, and "
+        f"{coverage['blank_pages']} blank. "
+        "Absence claims are limited to this one approved NARA document at verification time; "
+        "no absence is claimed beyond it."
+    )
 
 
 def _parse_finding(markdown: str) -> tuple[dict, str, str]:
@@ -265,13 +302,35 @@ def verify_case(
     assert category_total == coverage.get("known_pages"), (
         "coverage categories do not reconcile to known Pages"
     )
+    searchable_categories = (
+        coverage.get("native_searchable_pages", 0)
+        + coverage.get("ocr_searchable_pages", 0)
+    )
+    assert coverage.get("searchable_pages") == searchable_categories, (
+        "searchable coverage does not reconcile to native and OCR searchable Pages"
+    )
+    unsearchable_categories = sum(
+        coverage.get(key, 0)
+        for key in (
+            "pending_ocr_pages",
+            "quarantined_ocr_pages",
+            "failed_ocr_pages",
+            "unclassified_pages",
+            "blank_pages",
+        )
+    )
+    assert coverage.get("unsearchable_pages") == unsearchable_categories, (
+        "unsearchable coverage does not reconcile to the bounded quality categories"
+    )
     assert coverage["known_pages"] == 7, "NARA proof must contain exactly seven Pages"
     assert coverage["known_documents"] == coverage["processed_documents"] == 1, (
         "NARA proof Document is not fully processed"
     )
     assert coverage["failed_captures"] == 0, "NARA proof contains a failed Capture"
 
-    document = repository.get_document(expected_document_id)
+    document = repository.get_document_verification_projection(
+        expected_document_id, max_pages=7
+    )
     assert document is not None, f"Unknown expected Document: {expected_document_id}"
     assert document["id"] == expected_document_id, "Verifier resolved the wrong expected Document"
     assert document["case_id"] == case_id, "Expected Document does not belong to the Case"
@@ -283,6 +342,7 @@ def verify_case(
     assert document["page_count"] == coverage["known_pages"] == 7, "Document Page count does not reconcile"
     document_pages = document.get("pages") or []
     assert len(document_pages) == 7, "Expected Document does not expose exactly seven bounded Pages"
+    assert document.get("pages_truncated") is not True, "Expected Document exceeds the seven-Page proof bound"
 
     provenance = repository.inspect_provenance(expected_document_id)
     assert provenance is not None, "Expected Document provenance is missing"
@@ -347,6 +407,57 @@ def verify_case(
         selected_run=selected_run,
         derived_dir=Path(derived_dir),
     )
+    artifact_text = artifact_receipt["decoded_text"]
+    assert page.get("ocr_text") == artifact_text, "Page OCR text does not match selected text.txt"
+    assert page.get("text") == artifact_text, "Searchable Page text does not match selected text.txt"
+
+    run_configuration = selected_run.get("configuration") or {}
+    receipt_profile = artifact_receipt.get("ocr_profile")
+    assert isinstance(receipt_profile, dict), "OCR artifact receipt profile is missing"
+    expected_configuration = {
+        "profile_hash": artifact_receipt.get("profile_hash"),
+        **receipt_profile,
+    }
+    assert run_configuration == expected_configuration, (
+        "Selected ProcessingRun OCR profile does not match receipt.json"
+    )
+    assert artifact_receipt.get("engine") == selected_run.get("tool"), (
+        "OCR artifact engine does not match the selected ProcessingRun"
+    )
+    assert artifact_receipt.get("engine_version") == selected_run.get("version"), (
+        "OCR artifact engine version does not match the selected ProcessingRun"
+    )
+    receipt_warnings = artifact_receipt.get("warnings")
+    assert isinstance(receipt_warnings, list), "OCR artifact receipt warnings are missing"
+    assert receipt_warnings == (selected_run.get("warnings") or []), (
+        "OCR artifact warnings do not match the selected ProcessingRun"
+    )
+    assert receipt_warnings == (page.get("warning_codes") or []), (
+        "OCR artifact warnings do not match the Page warnings"
+    )
+    receipt_metrics = artifact_receipt.get("metrics")
+    run_metrics = selected_run.get("metrics") or {}
+    assert isinstance(receipt_metrics, dict), "OCR artifact receipt metrics are missing"
+    for metric in ("word_count", "alphanumeric_characters"):
+        assert receipt_metrics.get(metric) == run_metrics.get(metric), (
+            f"OCR artifact metrics {metric} does not match the selected ProcessingRun"
+        )
+    receipt_confidence = _stored_confidence(
+        receipt_metrics.get("confidence"), label="OCR artifact confidence"
+    )
+    run_confidence = _stored_confidence(
+        run_metrics.get("confidence"), label="Selected ProcessingRun confidence"
+    )
+    page_confidence = _stored_confidence(page.get("ocr_confidence"), label="Page confidence")
+    assert receipt_confidence == run_confidence == page_confidence, (
+        "OCR confidence does not reconcile at stored one-decimal precision"
+    )
+    minimum_confidence = _stored_confidence(
+        receipt_profile.get("min_confidence"), label="OCR profile minimum confidence"
+    )
+    assert page_confidence >= minimum_confidence, (
+        "Searchable Page is below the configured minimum confidence"
+    )
 
     search_results = repository.search(case_id=case_id, query=SEARCH_QUERY, limit=10)
     search_match = next(
@@ -363,6 +474,15 @@ def verify_case(
     assert search_match.get("text_source") == "ocr", "The approved search result is not OCR-derived"
     assert search_match.get("ocr_confidence") is not None, "The approved search result has no OCR confidence"
     assert search_match.get("quality_status") == "ocr_searchable", "The approved search result is not searchable OCR"
+    assert search_match.get("text") == artifact_text.strip()[:1200], (
+        "The approved search result text is not the deterministic selected Page projection"
+    )
+    assert _stored_confidence(
+        search_match.get("ocr_confidence"), label="Search result confidence"
+    ) == page_confidence, "Search result confidence does not match the Page"
+    assert (search_match.get("warning_codes") or []) == (page.get("warning_codes") or []), (
+        "Search result warnings do not match the Page"
+    )
 
     quarantined_page_ids = [
         item["id"] for item in document_pages if item.get("quality_status") == "ocr_quarantined"
@@ -419,6 +539,10 @@ def verify_case(
         "Finding answer substance does not contain the approved NARA answer"
     )
     assert coverage_limitations.strip(), "Finding coverage limitations are empty"
+    expected_coverage_statement = _expected_coverage_statement(coverage)
+    assert " ".join(coverage_limitations.split()) == expected_coverage_statement, (
+        "Finding coverage statement does not match the reconciled verification scope"
+    )
 
     assert operations is not None, "OCR job accounting is not configured"
     pulse = operations.get_case_pulse(case_id)
@@ -444,7 +568,10 @@ def verify_case(
             "byte_size": observed_asset_size,
             "media_type": asset["media_type"],
         },
-        "coverage": {key: coverage[key] for key in ("known_pages", *COVERAGE_CATEGORIES)},
+        "coverage": {
+            key: coverage[key]
+            for key in ("known_pages", "searchable_pages", *COVERAGE_CATEGORIES)
+        },
         "page": {
             "page_number": page["page_number"],
             "quality_status": page["quality_status"],

@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import shutil
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,6 +42,22 @@ ASSET_BYTES = b"%PDF-1.7\nNARA selective OCR acceptance fixture\n%%EOF\n"
 ASSET_SHA256 = hashlib.sha256(ASSET_BYTES).hexdigest()
 OCR_PROFILE = OcrProfile()
 NOW = datetime(2026, 7, 18, 16, 30, tzinfo=timezone.utc)
+
+
+def _coverage_statement(coverage):
+    return (
+        f"Verified scope: {coverage['known_pages']} known pages; "
+        f"{coverage['searchable_pages']} searchable pages "
+        f"({coverage['native_searchable_pages']} native-searchable, "
+        f"{coverage['ocr_searchable_pages']} OCR-searchable); "
+        f"{coverage['pending_ocr_pages']} pending OCR, "
+        f"{coverage['quarantined_ocr_pages']} quarantined OCR, "
+        f"{coverage['failed_ocr_pages']} failed OCR, "
+        f"{coverage['unclassified_pages']} unclassified, and "
+        f"{coverage['blank_pages']} blank. "
+        "Absence claims are limited to this one approved NARA document at verification time; "
+        "no absence is claimed beyond it."
+    )
 
 
 class FakeRepository:
@@ -109,6 +126,7 @@ class FakeRepository:
                 "search_text_source": "ocr",
                 "quality_status": "ocr_searchable",
                 "ocr_confidence": 91.2,
+                "text": ANSWER,
                 "ocr_text": ANSWER,
                 "ocr_artifact_path": artifact_receipt.relative_path,
                 "warning_codes": [],
@@ -116,8 +134,13 @@ class FakeRepository:
                     "tool": "tesseract",
                     "version": "5.5.0",
                     "outcome": "succeeded",
-                    "configuration": {"profile_hash": OCR_PROFILE.profile_hash},
-                    "metrics": {"confidence": 91.2},
+                    "configuration": {"profile_hash": OCR_PROFILE.profile_hash, **asdict(OCR_PROFILE)},
+                    "metrics": {
+                        "confidence": 91.2,
+                        "word_count": 31,
+                        "alphanumeric_characters": sum(character.isalnum() for character in ANSWER),
+                    },
+                    "warnings": [],
                     "artifacts": asdict(artifact_receipt),
                 }],
             },
@@ -135,6 +158,7 @@ class FakeRepository:
         }
         self.search_calls = []
         self.leaks = set()
+        self.search_text_override = None
 
     def configure_quarantined_page(self, page_number=2):
         page_id = f"page_nara_{page_number}"
@@ -158,6 +182,13 @@ class FakeRepository:
         return dict(self.coverage)
 
     def get_document(self, document_id):
+        return self._document_projection(document_id)
+
+    def get_document_verification_projection(self, document_id, *, max_pages):
+        assert max_pages == 7
+        return self._document_projection(document_id)
+
+    def _document_projection(self, document_id):
         if document_id != "doc_nara":
             return None
         return {
@@ -190,6 +221,12 @@ class FakeRepository:
             "text_source": "ocr",
             "ocr_confidence": 91.2,
             "quality_status": page["quality_status"],
+            "warning_codes": page.get("warning_codes", []),
+            "text": (
+                self.search_text_override
+                if self.search_text_override is not None
+                else page.get("text", "").strip()[:1200]
+            ),
             "lightbox_url": f"http://sourcery:8777/lightbox/pages/{page_id}",
         }
 
@@ -235,8 +272,20 @@ def _write_finding(
     citation_document_id="doc_nara",
     citation_asset_sha256=ASSET_SHA256,
     assessment=ANSWER,
-    coverage="Seven NARA pages were reconciled across all seven quality categories.",
+    coverage=None,
 ):
+    if coverage is None:
+        coverage = _coverage_statement({
+            "known_pages": 7,
+            "searchable_pages": 7,
+            "native_searchable_pages": 0,
+            "ocr_searchable_pages": 7,
+            "pending_ocr_pages": 0,
+            "quarantined_ocr_pages": 0,
+            "failed_ocr_pages": 0,
+            "unclassified_pages": 0,
+            "blank_pages": 0,
+        })
     front_matter = {
         "id": "finding_nara",
         "case": case_id,
@@ -332,6 +381,51 @@ def _verify(fixture):
     )
 
 
+def _rewrite_artifact_receipt(fixture, mutate):
+    receipt_path = fixture["artifact_dir"] / "receipt.json"
+    payload = json.loads(receipt_path.read_text(encoding="utf-8"))
+    mutate(payload)
+    receipt_bytes = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    receipt_path.write_bytes(receipt_bytes)
+    fixture["repository"].pages["page_nara_1"]["processing"][0]["artifacts"][
+        "receipt_sha256"
+    ] = hashlib.sha256(receipt_bytes).hexdigest()
+
+
+def _replace_ocr_artifact(fixture, text):
+    shutil.rmtree(fixture["artifact_dir"])
+    result = OcrResult(
+        text=text,
+        tsv=(
+            "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+            "5\t1\t1\t1\t1\t1\t0\t0\t10\t10\t91.2\tP4Y\n"
+        ),
+        confidence=91.2,
+        word_count=len(text.split()),
+        alphanumeric_characters=sum(character.isalnum() for character in text),
+        status="ocr_searchable",
+        warnings=(),
+        engine="tesseract",
+        engine_version="5.5.0",
+    )
+    receipt = OcrArtifactStore(fixture["derived_dir"]).publish(
+        ASSET_SHA256, 1, OCR_PROFILE, result
+    )
+    fixture["artifact_receipt"] = receipt
+    fixture["artifact_dir"] = fixture["derived_dir"] / receipt.relative_path
+    page = fixture["repository"].pages["page_nara_1"]
+    page.update({
+        "text": text,
+        "ocr_text": text,
+        "ocr_artifact_path": receipt.relative_path,
+    })
+    page["processing"][0]["artifacts"] = asdict(receipt)
+    page["processing"][0]["metrics"].update({
+        "word_count": result.word_count,
+        "alphanumeric_characters": result.alphanumeric_characters,
+    })
+
+
 def test_nara_manifest_has_one_exact_approved_document():
     manifest = load_manifest(Path("cases/nara-iscap-2014-030/seed.json"))
     assert manifest["case"]["name"] == CASE_NAME
@@ -374,9 +468,113 @@ def test_verifier_returns_exact_bounded_receipt_and_hashes_real_artifacts(verifi
     assert verifier_fixture["repository"].search_calls == [("ordinary", "P4Y aircraft frontier")]
 
 
+def test_verifier_uses_bounded_document_projection(verifier_fixture, monkeypatch):
+    monkeypatch.setattr(
+        verifier_fixture["repository"],
+        "get_document",
+        lambda _document_id: pytest.fail("unbounded get_document must not be used"),
+    )
+    assert _verify(verifier_fixture)["passed"] is True
+
+
+def test_verifier_accepts_deterministic_1200_character_search_projection(verifier_fixture):
+    long_text = ANSWER + (" retained evidence" * 100)
+    _replace_ocr_artifact(verifier_fixture, long_text)
+    assert len(long_text) > 1200
+    assert _verify(verifier_fixture)["passed"] is True
+
+
+@pytest.mark.parametrize("page_field", ["ocr_text", "text"])
+def test_verifier_rejects_page_text_that_differs_from_selected_artifact(verifier_fixture, page_field):
+    verifier_fixture["repository"].pages["page_nara_1"][page_field] = "Different retained text"
+    with pytest.raises(AssertionError, match="text"):
+        _verify(verifier_fixture)
+
+
+def test_verifier_rejects_search_text_that_is_not_exact_deterministic_projection(verifier_fixture):
+    verifier_fixture["repository"].search_text_override = ANSWER[:-1]
+    with pytest.raises(AssertionError, match="search result text"):
+        _verify(verifier_fixture)
+
+
+@pytest.mark.parametrize(
+    ("receipt_field", "replacement", "message"),
+    [
+        ("engine", "other-ocr", "engine"),
+        ("engine_version", "0.0.0", "engine version"),
+        ("warnings", ["ocr_low_confidence"], "warnings"),
+    ],
+)
+def test_verifier_rejects_receipt_processing_run_semantic_mismatch(
+    verifier_fixture, receipt_field, replacement, message
+):
+    _rewrite_artifact_receipt(
+        verifier_fixture,
+        lambda payload: payload.__setitem__(receipt_field, replacement),
+    )
+    with pytest.raises(AssertionError, match=message):
+        _verify(verifier_fixture)
+
+
+def test_verifier_rejects_receipt_metrics_mismatch(verifier_fixture):
+    _rewrite_artifact_receipt(
+        verifier_fixture,
+        lambda payload: payload["metrics"].__setitem__("word_count", 999),
+    )
+    with pytest.raises(AssertionError, match="metrics"):
+        _verify(verifier_fixture)
+
+
+def test_verifier_rejects_processing_profile_mismatch(verifier_fixture):
+    verifier_fixture["repository"].pages["page_nara_1"]["processing"][0]["configuration"][
+        "language"
+    ] = "fra"
+    with pytest.raises(AssertionError, match="OCR profile"):
+        _verify(verifier_fixture)
+
+
+def test_verifier_rejects_page_warning_mismatch(verifier_fixture):
+    verifier_fixture["repository"].pages["page_nara_1"]["warning_codes"] = [
+        "ocr_low_confidence"
+    ]
+    with pytest.raises(AssertionError, match="warnings"):
+        _verify(verifier_fixture)
+
+
+def test_verifier_rejects_confidence_mismatch_beyond_stored_precision(verifier_fixture):
+    verifier_fixture["repository"].pages["page_nara_1"]["ocr_confidence"] = 90.1
+    with pytest.raises(AssertionError, match="confidence"):
+        _verify(verifier_fixture)
+
+
+def test_verifier_rejects_searchable_confidence_below_profile_minimum(verifier_fixture):
+    page = verifier_fixture["repository"].pages["page_nara_1"]
+    page["ocr_confidence"] = 74.9
+    page["processing"][0]["metrics"]["confidence"] = 74.9
+    _rewrite_artifact_receipt(
+        verifier_fixture,
+        lambda payload: payload["metrics"].__setitem__("confidence", 74.9),
+    )
+    with pytest.raises(AssertionError, match="minimum confidence"):
+        _verify(verifier_fixture)
+
+
 def test_verifier_rejects_unreconciled_coverage(verifier_fixture):
     verifier_fixture["repository"].coverage["native_searchable_pages"] = 1
     with pytest.raises(AssertionError, match="coverage categories"):
+        _verify(verifier_fixture)
+
+
+def test_verifier_rejects_searchable_count_that_disagrees_with_quality_categories(
+    verifier_fixture
+):
+    coverage = verifier_fixture["repository"].coverage
+    coverage["searchable_pages"] = 6
+    _write_finding(
+        verifier_fixture["findings_dir"] / verifier_fixture["finding_path"],
+        coverage=_coverage_statement(coverage),
+    )
+    with pytest.raises(AssertionError, match="searchable coverage"):
         _verify(verifier_fixture)
 
 
@@ -467,6 +665,7 @@ def test_verifier_binds_exact_case_document_and_source(verifier_fixture):
         ({"citation_document_id": "doc_other"}, "citation"),
         ({"assessment": "A vague answer without the expected facts."}, "answer substance"),
         ({"coverage": ""}, "coverage limitations"),
+        ({"coverage": "Everything is covered."}, "coverage statement"),
     ],
 )
 def test_verifier_rejects_unstructured_or_unbound_finding(verifier_fixture, finding_change, message):
@@ -479,6 +678,10 @@ def test_verifier_rejects_unstructured_or_unbound_finding(verifier_fixture, find
 def test_verifier_checks_every_actual_quarantined_page_with_retained_text(verifier_fixture):
     repository = verifier_fixture["repository"]
     page_id = repository.configure_quarantined_page()
+    _write_finding(
+        verifier_fixture["findings_dir"] / verifier_fixture["finding_path"],
+        coverage=_coverage_statement(repository.coverage),
+    )
     receipt = _verify(verifier_fixture)
 
     assert receipt["quarantine_checks"] == {"checked_pages": 1}
@@ -492,6 +695,10 @@ def test_verifier_checks_every_actual_quarantined_page_with_retained_text(verifi
 def test_verifier_rejects_actual_quarantined_page_search_leak(verifier_fixture, method):
     repository = verifier_fixture["repository"]
     page_id = repository.configure_quarantined_page()
+    _write_finding(
+        verifier_fixture["findings_dir"] / verifier_fixture["finding_path"],
+        coverage=_coverage_statement(repository.coverage),
+    )
     repository.leaks.add((method, page_id))
     with pytest.raises(AssertionError, match="quarantined Page"):
         _verify(verifier_fixture)

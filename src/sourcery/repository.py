@@ -764,6 +764,37 @@ class Repository:
                 ],
             }
 
+    def get_document_verification_projection(self, document_id: str, *, max_pages: int = 7):
+        max_pages = max(1, min(max_pages, 100))
+        with self.database.session() as session:
+            document = session.get(Document, document_id)
+            if document is None:
+                return None
+            pages = session.scalars(
+                select(Page)
+                .where(Page.document_id == document_id)
+                .order_by(Page.page_number)
+                .limit(max_pages + 1)
+            ).all()
+            return {
+                "id": document.id,
+                "case_id": document.case_id,
+                "title": document.title,
+                "source_date": document.source_date.isoformat() if document.source_date else None,
+                "status": document.status,
+                "page_count": document.page_count,
+                "asset_sha256": document.asset_sha256,
+                "pages": [
+                    {
+                        "id": page.id,
+                        "page_number": page.page_number,
+                        "quality_status": page.quality_status,
+                    }
+                    for page in pages[:max_pages]
+                ],
+                "pages_truncated": len(pages) > max_pages,
+            }
+
     def get_page(self, page_id: str):
         with self.database.session() as session:
             row = session.execute(
@@ -975,6 +1006,7 @@ class Repository:
             "tool": run.tool,
             "version": run.version,
             "outcome": run.outcome,
+            "warnings": [code for code in run.warnings if code in OCR_WARNING_CODES],
             "configuration": self._safe_lightbox_mapping(run.configuration or {}, LIGHTBOX_CONFIGURATION_KEYS),
             "metrics": self._safe_lightbox_mapping(run.metrics or {}, LIGHTBOX_METRIC_KEYS),
             "artifacts": self._safe_lightbox_mapping(run.artifacts or {}, LIGHTBOX_ARTIFACT_KEYS),

@@ -293,6 +293,7 @@ def test_get_page_projects_only_current_page_lineage(repository, two_page_lineag
         "tool": "tesseract",
         "version": "5.5.0",
         "outcome": "succeeded",
+        "warnings": ["ocr_low_confidence"],
         "configuration": {"profile_hash": "page-one-profile", "language": "eng", "render_dpi": 300},
         "metrics": {"confidence": 91.1, "word_count": 8},
         "artifacts": {"relative_path": "ocr/page-one", "receipt_sha256": "1" * 64},
@@ -301,6 +302,7 @@ def test_get_page_projects_only_current_page_lineage(repository, two_page_lineag
         "tool": "tesseract",
         "version": "5.6.0",
         "outcome": "failed",
+        "warnings": ["ocr_timeout"],
         "configuration": {"profile_hash": "page-one-reprocess-profile", "language": "deu", "render_dpi": 400},
         "metrics": {"confidence": 20.0, "word_count": 1},
         "artifacts": {"relative_path": "ocr/page-one-reprocess", "receipt_sha256": "3" * 64},
@@ -309,6 +311,7 @@ def test_get_page_projects_only_current_page_lineage(repository, two_page_lineag
         "tool": "tesseract",
         "version": "5.4.0",
         "outcome": "failed",
+        "warnings": ["ocr_timeout"],
         "configuration": {"profile_hash": "page-two-profile", "language": "fra", "render_dpi": 400},
         "metrics": {"confidence": 52.0, "word_count": 4},
         "artifacts": {"relative_path": "ocr/page-two", "receipt_sha256": "2" * 64},
@@ -327,11 +330,29 @@ def test_get_page_falls_back_to_native_document_run_only_without_page_lineage(re
         "tool": "pypdf",
         "version": "6.14.2",
         "outcome": "succeeded",
+        "warnings": ["ocr_engine_error"],
         "configuration": {"extractor": "native-v1"},
         "metrics": {"page_count": 2},
         "artifacts": {},
     }]
     assert page["warning_codes"] == ["ocr_artifact_integrity"]
+
+
+def test_document_verification_projection_bounds_pages_and_omits_processing(
+    repository, two_page_lineage
+):
+    projection = repository.get_document_verification_projection(
+        "document_page_lineage", max_pages=1
+    )
+
+    assert projection["id"] == "document_page_lineage"
+    assert projection["pages"] == [{
+        "id": "page_lineage_one",
+        "page_number": 1,
+        "quality_status": "ocr_searchable",
+    }]
+    assert projection["pages_truncated"] is True
+    assert "processing" not in projection
 
 
 def test_accepted_ocr_selects_text_and_rebuilds_one_passage(
