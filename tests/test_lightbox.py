@@ -186,6 +186,16 @@ def test_lightbox_renders_a_minimal_legacy_page_without_ocr_receipt_keys(client,
     assert "Warning codes" in response.text
 
 
+def test_lightbox_renders_zero_ocr_confidence(client, ocr_page):
+    zero_confidence_page = {**ocr_page.data, "id": "page_zero_confidence", "ocr_confidence": 0.0}
+    client.app.state.repository.pages[zero_confidence_page["id"]] = zero_confidence_page
+
+    response = client.get(f"/lightbox/pages/{zero_confidence_page['id']}")
+
+    assert response.status_code == 200
+    assert "0.0%" in response.text
+
+
 @pytest.mark.parametrize("status", ["ocr_pending", "ocr_failed"])
 def test_lightbox_explains_when_text_is_not_searchable(client, quarantined_page, status):
     page = {**quarantined_page.data, "id": f"page_{status}", "quality_status": status, "extraction_status": status}

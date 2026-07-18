@@ -16,7 +16,7 @@
   {% set current_attempt = current_processing[0] if current_processing else none %}
   {% set processing_configuration = selected_processing.configuration | default({}, true) if selected_processing else {} %}
   {% set profile_hash = processing_configuration.profile_hash | default(none, true) %}
-  {% set ocr_confidence = page.ocr_confidence | default(none, true) %}
+  {% set ocr_confidence = page.ocr_confidence | default(none) %}
   {% set warning_codes = page.warning_codes | default([], true) %}
   {% set text_layer = {"native": "Native PDF text", "ocr": "OCR-derived text"}.get(search_text_source, "No searchable text") %}
   <header class="receipt-rail">
