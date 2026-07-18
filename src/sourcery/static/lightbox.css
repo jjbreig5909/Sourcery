@@ -43,6 +43,12 @@ main { min-height: calc(100vh - 68px); display: grid; grid-template-columns: min
 .text-pane { padding: clamp(24px, 4vw, 56px); background: var(--cool-paper); overflow-y: auto; }
 .text-pane nav { display: flex; justify-content: space-between; gap: 16px; color: #4c5d70; font-size: 0.82rem; }
 .eyebrow { margin: 48px 0 6px; color: #526b84; font: 700 0.7rem/1.2 ui-monospace, monospace; letter-spacing: 0.14em; text-transform: uppercase; }
+.layer-ticket { margin: 0 0 20px; display: grid; grid-template-columns: minmax(88px, auto) 1fr; border: 1px solid var(--archive-blue); background: white; }
+.layer-ticket__stub { padding: 12px 14px; background: var(--receipt-blue); color: var(--archive-blue); font: 700 0.68rem/1.2 ui-monospace, monospace; letter-spacing: 0.11em; text-transform: uppercase; }
+.layer-ticket div { padding: 10px 14px; border-left: 3px solid var(--signal-amber); }
+.layer-ticket strong, .layer-ticket span { display: block; }
+.layer-ticket strong { color: var(--archive-blue); font-family: Charter, Georgia, serif; font-size: 1.06rem; }
+.layer-ticket div span { margin-top: 3px; color: #526476; font-size: 0.76rem; line-height: 1.35; }
 h1 { margin: 0 0 28px; color: var(--archive-blue); font-family: Charter, Georgia, serif; font-size: clamp(1.6rem, 3vw, 2.7rem); line-height: 1.05; }
 .extracted-text { white-space: pre-wrap; font-family: Charter, Georgia, serif; font-size: 1.02rem; line-height: 1.7; }
 mark { padding: 0 0.08em; background: #ffd88a; color: inherit; }
@@ -52,7 +58,7 @@ mark { padding: 0 0.08em; background: #ffd88a; color: inherit; }
 .provenance dl div { padding: 10px 0; display: grid; grid-template-columns: 100px 1fr; gap: 12px; border-top: 1px solid #cfdae4; }
 .provenance dt { color: #526476; font-size: 0.76rem; }
 .provenance dd { margin: 0; overflow-wrap: anywhere; font-size: 0.82rem; }
-.warning { margin-top: 16px; padding: 12px; border-left: 4px solid var(--signal-amber); background: white; }
+.search-status { margin: 22px 0 0; padding: 12px 14px; border-left: 4px solid var(--signal-amber); background: white; color: var(--deep-ink); font-size: 0.88rem; line-height: 1.45; }
 .corkboard-pin { margin-top: 28px; padding: 20px; border: 1px solid var(--rule); background: #e7edf2; }
 .corkboard-pin .eyebrow { margin: 0 0 5px; }
 .corkboard-pin h2 { margin: 0; color: var(--archive-blue); font-family: Charter, Georgia, serif; font-size: 1.35rem; }
@@ -76,6 +82,8 @@ mark { padding: 0 0.08em; background: #ffd88a; color: inherit; }
   main { display: block; }
   .original-pane, .original-pane iframe { height: 60vh; min-height: 400px; }
   .text-pane { min-height: 40vh; }
+  .layer-ticket { grid-template-columns: 1fr; }
+  .layer-ticket div { border-top: 3px solid var(--signal-amber); border-left: 0; }
   .corkboard-pin__controls { grid-template-columns: 1fr; }
   .corkboard-pin__controls label { grid-column: auto; }
 }

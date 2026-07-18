@@ -7,6 +7,12 @@
   <link rel="stylesheet" href="{{ url_for('static', path='/lightbox.css') }}">
 </head>
 <body>
+  {% set text_layer = {"native": "Native PDF text", "ocr": "OCR-derived text"}.get(page.search_text_source, "No searchable text") %}
+  {% set current_processing = page.processing[0] if page.processing else none %}
+  {% set warning_codes = page.warning_codes | default([], true) %}
+  {% if not warning_codes and current_processing and current_processing.warnings %}
+    {% set warning_codes = current_processing.warnings %}
+  {% endif %}
   <header class="receipt-rail">
     <div>
       <span class="wordmark">Sourcery Lightbox</span>
@@ -34,20 +40,39 @@
       </nav>
 
       <p class="eyebrow">Extracted evidence</p>
+      <section class="layer-ticket" aria-label="Text layer receipt">
+        <span class="layer-ticket__stub">Text layer</span>
+        <div>
+          <strong>{{ text_layer }}</strong>
+          <span>Original PDF remains in the viewer at left.</span>
+        </div>
+      </section>
       <h1>{{ page.document_title }}</h1>
       <div class="extracted-text">{{ highlighted_text }}</div>
+
+      {% if page.quality_status in ["ocr_pending", "ocr_quarantined", "ocr_failed"] %}
+        <p class="search-status" role="status">
+          {% if page.quality_status == "ocr_pending" %}
+            OCR is pending. Not included in normal search.
+          {% elif page.quality_status == "ocr_quarantined" %}
+            OCR text is quarantined for review. Not included in normal search.
+          {% else %}
+            OCR could not be completed. Not included in normal search.
+          {% endif %}
+        </p>
+      {% endif %}
 
       <aside class="provenance">
         <h2>Receipt</h2>
         <dl>
           <div><dt>Original source</dt><dd><a href="{{ page.source_url }}">{{ page.source_url }}</a></dd></div>
           <div><dt>Acquired</dt><dd>{{ page.acquired_at }}</dd></div>
-          <div><dt>Extraction</dt><dd>{% if page.processing %}{{ page.processing[0].tool }} {{ page.processing[0].version }} · {{ page.processing[0].outcome }}{% else %}Not recorded{% endif %}</dd></div>
-          <div><dt>Page state</dt><dd>{{ page.extraction_status }}</dd></div>
+          <div><dt>Quality status</dt><dd>{{ page.quality_status }}</dd></div>
+          <div><dt>Profile</dt><dd>{{ page.quality_signals.profile | default("Not recorded", true) }}</dd></div>
+          <div><dt>Engine</dt><dd>{% if current_processing %}{{ current_processing.tool }} {{ current_processing.version }} · {{ current_processing.outcome }}{% else %}Not recorded{% endif %}</dd></div>
+          {% if page.ocr_confidence is not none %}<div><dt>OCR confidence</dt><dd>{{ "%.1f" | format(page.ocr_confidence) }}%</dd></div>{% endif %}
+          <div><dt>Warning codes</dt><dd>{% if warning_codes %}{{ warning_codes | join(", ") }}{% else %}None{% endif %}</dd></div>
         </dl>
-        {% if page.processing and page.processing[0].warnings %}
-          <div class="warning">{{ page.processing[0].warnings | join('; ') }}</div>
-        {% endif %}
       </aside>
 
       <section
