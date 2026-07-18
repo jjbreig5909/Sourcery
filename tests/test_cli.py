@@ -88,3 +88,10 @@ def test_worker_cli_supports_one_job_mode():
 
     assert args.command == "worker"
     assert args.once is True
+
+
+def test_pulse_cli_command_is_available():
+    args = _parser().parse_args(["pulse", "case_fixture"])
+
+    assert args.command == "pulse"
+    assert args.case_id == "case_fixture"

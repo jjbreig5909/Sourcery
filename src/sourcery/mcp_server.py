@@ -4,6 +4,7 @@ from sourcery.config import get_settings
 from sourcery.corkboard import CorkboardService
 from sourcery.database import Database
 from sourcery.findings import FindingService
+from sourcery.jobs import JobQueue
 from sourcery.librarian import Librarian
 from sourcery.repository import Repository
 
@@ -15,6 +16,7 @@ librarian = Librarian(
     repository,
     FindingService(repository, findings_dir=settings.findings_dir),
     CorkboardService(database, repository),
+    JobQueue(database),
 )
 
 mcp = FastMCP(
@@ -47,6 +49,12 @@ def create_case(name: str, purpose: str, research_questions: list[str], approved
 def get_case_coverage(case_id: str) -> dict:
     """Report acquired, processed, searchable, failed, and unavailable evidence scope."""
     return librarian.get_case_coverage(case_id)
+
+
+@mcp.tool()
+def get_case_pulse(case_id: str) -> dict:
+    """Report bounded feed, job, failure, and searchable coverage status for one Case."""
+    return librarian.get_case_pulse(case_id)
 
 
 @mcp.tool()

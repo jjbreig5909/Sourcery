@@ -12,6 +12,7 @@ from sourcery.config import get_settings
 from sourcery.corkboard import CorkboardService
 from sourcery.corkboard_routes import create_corkboard_router
 from sourcery.database import Database
+from sourcery.jobs import JobQueue
 from sourcery.repository import Repository
 
 
@@ -32,7 +33,7 @@ def _highlight(text: str, query: str | None) -> Markup:
     return Markup("".join(parts))
 
 
-def create_app(repository, *, raw_dir, corkboard_service=None):
+def create_app(repository, *, raw_dir, corkboard_service=None, operations=None):
     application = FastAPI(title="Sourcery", version="0.1.0")
     raw_root = Path(raw_dir).resolve()
     templates = Jinja2Templates(directory=PACKAGE_DIR / "templates")
@@ -43,6 +44,13 @@ def create_app(repository, *, raw_dir, corkboard_service=None):
     @application.get("/healthz")
     def healthz():
         return {"status": "ok"}
+
+    @application.get("/api/cases/{case_id}/pulse")
+    def case_pulse(case_id: str):
+        pulse = operations.get_case_pulse(case_id) if operations is not None else None
+        if pulse is None:
+            raise HTTPException(status_code=404, detail="Case Pulse not found")
+        return pulse
 
     @application.get("/assets/{sha256}")
     def asset(sha256: str):
@@ -90,4 +98,5 @@ app = create_app(
     _repository,
     raw_dir=_settings.raw_dir,
     corkboard_service=CorkboardService(_database, _repository),
+    operations=JobQueue(_database),
 )

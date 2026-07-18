@@ -1,10 +1,10 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from sourcery.ids import new_id
-from sourcery.models import Job, Source, SourceFeed
+from sourcery.models import Capture, Case, Document, Job, Page, Source, SourceFeed
 
 
 class LeaseLost(RuntimeError):
@@ -232,6 +232,136 @@ class JobQueue:
             session.flush()
             return _feed_dict(feed, created=False)
 
+    def get_case_pulse(self, case_id: str, *, now: datetime | None = None) -> dict | None:
+        generated_at = _utc(now)
+        with self.database.session() as session:
+            case = session.get(Case, case_id)
+            if case is None:
+                return None
+            state_counts = dict(
+                session.execute(
+                    select(Job.state, func.count()).where(Job.case_id == case_id).group_by(Job.state)
+                ).all()
+            )
+            expired_leases = session.scalar(
+                select(func.count())
+                .select_from(Job)
+                .where(Job.case_id == case_id, Job.state == "leased", Job.leased_until < generated_at)
+            )
+            waiting_to_retry = session.scalar(
+                select(func.count())
+                .select_from(Job)
+                .where(Job.case_id == case_id, Job.state == "queued", Job.attempts > 0)
+            )
+            feed_rows = session.scalars(
+                select(SourceFeed)
+                .join(Source, Source.id == SourceFeed.source_id)
+                .where(Source.case_id == case_id)
+                .order_by(SourceFeed.created_at)
+                .limit(10)
+            ).all()
+            failed_jobs = session.scalars(
+                select(Job)
+                .where(Job.case_id == case_id, Job.state == "failed")
+                .order_by(Job.completed_at.desc(), Job.updated_at.desc())
+                .limit(10)
+            ).all()
+            known_documents = session.scalar(
+                select(func.count()).select_from(Document).where(Document.case_id == case_id)
+            )
+            processed_documents = session.scalar(
+                select(func.count())
+                .select_from(Document)
+                .where(Document.case_id == case_id, Document.status == "processed")
+            )
+            known_pages = session.scalar(
+                select(func.count()).select_from(Page).join(Document).where(Document.case_id == case_id)
+            )
+            searchable_pages = session.scalar(
+                select(func.count())
+                .select_from(Page)
+                .join(Document)
+                .where(Document.case_id == case_id, Page.char_count > 0)
+            )
+            failed_captures = session.scalar(
+                select(func.count())
+                .select_from(Capture)
+                .where(Capture.case_id == case_id, Capture.outcome == "failed")
+            )
+            quarantined_documents = session.scalar(
+                select(func.count())
+                .select_from(Document)
+                .where(Document.case_id == case_id, Document.status == "quarantined")
+            )
+            unsearchable_pages = known_pages - searchable_pages
+            jobs = {
+                "queued": state_counts.get("queued", 0),
+                "leased": state_counts.get("leased", 0),
+                "succeeded": state_counts.get("succeeded", 0),
+                "failed": state_counts.get("failed", 0),
+                "expired_leases": expired_leases,
+                "waiting_to_retry": waiting_to_retry,
+            }
+            coverage = {
+                "known_documents": known_documents,
+                "acquired_documents": known_documents,
+                "processed_documents": processed_documents,
+                "known_pages": known_pages,
+                "searchable_pages": searchable_pages,
+                "unsearchable_pages": unsearchable_pages,
+                "failed_captures": failed_captures,
+                "quarantined_documents": quarantined_documents,
+                "searchable_percent": round((searchable_pages / known_pages * 100), 1) if known_pages else 0.0,
+            }
+            reasons = []
+            if jobs["failed"]:
+                reasons.append(_count_phrase(jobs["failed"], "job terminally failed", "jobs terminally failed"))
+            if expired_leases:
+                reasons.append(_count_phrase(expired_leases, "job lease expired and awaits recovery", "job leases expired and await recovery"))
+            if waiting_to_retry:
+                reasons.append(_count_phrase(waiting_to_retry, "job is waiting to retry", "jobs are waiting to retry"))
+            if failed_captures:
+                reasons.append(_count_phrase(failed_captures, "capture failed", "captures failed"))
+            if quarantined_documents:
+                reasons.append(_count_phrase(quarantined_documents, "document is quarantined", "documents are quarantined"))
+            if unsearchable_pages:
+                reasons.append(_count_phrase(unsearchable_pages, "page is not searchable", "pages are not searchable"))
+            return {
+                "case_id": case.id,
+                "case_name": case.name,
+                "generated_at": _iso(generated_at),
+                "feeds": [
+                    {
+                        "feed_id": feed.id,
+                        "connector": feed.connector,
+                        "enabled": feed.enabled,
+                        "next_poll_at": _iso(feed.next_poll_at),
+                        "last_polled_at": _iso(feed.last_polled_at),
+                        "last_succeeded_at": _iso(feed.last_succeeded_at),
+                        "last_error": feed.last_error,
+                    }
+                    for feed in feed_rows
+                ],
+                "jobs": jobs,
+                "coverage": coverage,
+                "recent_failures": [
+                    {
+                        "job_id": job.id,
+                        "kind": job.kind,
+                        "attempts": job.attempts,
+                        "last_error": job.last_error,
+                        "completed_at": _iso(job.completed_at),
+                    }
+                    for job in failed_jobs
+                ],
+                "attention_required": bool(reasons),
+                "attention_reasons": reasons,
+                "coverage_qualification": (
+                    f"Search covers {searchable_pages} of {known_pages} known pages; "
+                    f"{unsearchable_pages} pages are currently outside search."
+                ),
+            }
+
     def claim(self, *, worker_id: str, lease_seconds: int, now: datetime | None = None) -> dict | None:
         claimed_at = _utc(now)
         with self.database.session() as session:
@@ -333,3 +463,7 @@ class JobQueue:
         if job.state != "leased" or job.lease_owner != worker_id:
             raise LeaseLost(f"{worker_id} does not own the active lease for {job_id}")
         return job
+
+
+def _count_phrase(count: int, singular: str, plural: str) -> str:
+    return f"{count} {singular if count == 1 else plural}."
