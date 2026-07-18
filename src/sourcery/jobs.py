@@ -4,7 +4,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from sourcery.ids import new_id
-from sourcery.models import Job
+from sourcery.models import Job, SourceFeed
 
 
 class LeaseLost(RuntimeError):
@@ -40,6 +40,22 @@ def _job_dict(job: Job) -> dict:
         "completed_at": _iso(job.completed_at),
         "created_at": _iso(job.created_at),
         "updated_at": _iso(job.updated_at),
+    }
+
+
+def _feed_dict(feed: SourceFeed, *, created: bool) -> dict:
+    return {
+        "feed_id": feed.id,
+        "source_id": feed.source_id,
+        "connector": feed.connector,
+        "configuration": feed.configuration,
+        "enabled": feed.enabled,
+        "poll_interval_seconds": feed.poll_interval_seconds,
+        "next_poll_at": _iso(feed.next_poll_at),
+        "last_polled_at": _iso(feed.last_polled_at),
+        "last_succeeded_at": _iso(feed.last_succeeded_at),
+        "last_error": feed.last_error,
+        "created": created,
     }
 
 
@@ -85,6 +101,38 @@ class JobQueue:
                 select(Job).where(Job.idempotency_key == idempotency_key)
             )
             return _job_dict(job)
+
+    def configure_feed(
+        self,
+        *,
+        source_id: str,
+        connector: str,
+        configuration: dict,
+        poll_interval_seconds: int,
+        now: datetime | None = None,
+    ) -> dict:
+        configured_at = _utc(now)
+        with self.database.session() as session:
+            existing = session.scalar(select(SourceFeed).where(SourceFeed.source_id == source_id))
+            if existing is not None:
+                expected = (connector, configuration, poll_interval_seconds)
+                observed = (existing.connector, existing.configuration, existing.poll_interval_seconds)
+                if observed != expected:
+                    raise ValueError("Existing feed configuration differs; approved source scope cannot change implicitly")
+                return _feed_dict(existing, created=False)
+            feed = SourceFeed(
+                id=new_id("feed"),
+                source_id=source_id,
+                connector=connector,
+                configuration=configuration,
+                poll_interval_seconds=poll_interval_seconds,
+                next_poll_at=configured_at,
+                created_at=configured_at,
+                updated_at=configured_at,
+            )
+            session.add(feed)
+            session.flush()
+            return _feed_dict(feed, created=True)
 
     def claim(self, *, worker_id: str, lease_seconds: int, now: datetime | None = None) -> dict | None:
         claimed_at = _utc(now)

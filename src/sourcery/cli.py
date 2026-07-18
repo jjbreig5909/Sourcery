@@ -7,8 +7,10 @@ from pathlib import Path
 from sourcery.config import get_settings
 from sourcery.database import Database
 from sourcery.extract import PdfExtractor
+from sourcery.feeds import configure_feed
 from sourcery.findings import FindingService
 from sourcery.intake import IntakeService
+from sourcery.jobs import JobQueue
 from sourcery.manifests import load_manifest
 from sourcery.repository import Repository
 
@@ -70,6 +72,8 @@ def _parser():
     commands = parser.add_subparsers(dest="command", required=True)
     ingest = commands.add_parser("ingest-manifest", help="Acquire and extract an approved Case manifest")
     ingest.add_argument("path", type=Path)
+    feed = commands.add_parser("configure-feed", help="Configure one checked-in approved source feed")
+    feed.add_argument("path", type=Path)
     search = commands.add_parser("search", help="Search one Case")
     search.add_argument("case_id")
     search.add_argument("query")
@@ -88,6 +92,8 @@ def main():
     _settings, repository, intake, extractor, finding_service = _services()
     if args.command == "ingest-manifest":
         result = ingest_manifest(args.path, repository=repository, intake=intake, extractor=extractor)
+    elif args.command == "configure-feed":
+        result = configure_feed(args.path, repository=repository, queue=JobQueue(repository.database))
     elif args.command == "search":
         if args.exact:
             result = repository.search_exact(case_id=args.case_id, phrase=args.query, limit=args.limit)

@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "case": {
+    "name": "Federal Register — Opening 2025",
+    "purpose": "Build a restart-safe primary-source corpus of the first 1,000 Federal Register documents published in 2025.",
+    "research_questions": [
+      "Which agencies and regulatory topics dominated the opening weeks of 2025?",
+      "What rules, proposed rules, and notices reveal policy changes already underway at the start of the year?"
+    ],
+    "source_policy": {
+      "approved_hosts": [
+        "www.federalregister.gov",
+        "www.govinfo.gov"
+      ]
+    }
+  },
+  "source": {
+    "name": "Federal Register API and GovInfo PDFs",
+    "publisher": "Office of the Federal Register, National Archives and Records Administration",
+    "source_type": "official_repository",
+    "source_page_url": "https://www.federalregister.gov/"
+  },
+  "feed": {
+    "connector": "federal_register",
+    "api_url": "https://www.federalregister.gov/api/v1/documents.json",
+    "pdf_hosts": [
+      "www.govinfo.gov"
+    ],
+    "publication_date_gte": "2025-01-01",
+    "publication_date_lte": "2025-01-15",
+    "order": "oldest",
+    "max_documents": 1000,
+    "poll_interval_seconds": 86400
+  }
+}
