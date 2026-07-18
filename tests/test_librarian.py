@@ -28,6 +28,11 @@ class RecordingRepository:
             "unsearchable_pages": 2,
             "failed_captures": 1,
             "quarantined_documents": 0,
+            "pending_ocr_pages": 1,
+            "quarantined_ocr_pages": 2,
+            "failed_ocr_pages": 3,
+            "unclassified_pages": 4,
+            "blank_pages": 5,
         }
 
 
@@ -53,3 +58,8 @@ def test_page_and_coverage_responses_keep_receipts_and_qualify_absence():
     assert page["page"]["lightbox_url"].endswith("page_fixture")
     assert "8 of 10 known pages" in coverage["absence_qualification"]
     assert "2 pages are not searchable" in coverage["absence_qualification"]
+    assert "1 pending OCR page" in coverage["absence_qualification"]
+    assert "2 quarantined OCR pages" in coverage["absence_qualification"]
+    assert "3 failed OCR pages" in coverage["absence_qualification"]
+    assert "4 unclassified pages" in coverage["absence_qualification"]
+    assert "5 blank pages" in coverage["absence_qualification"]

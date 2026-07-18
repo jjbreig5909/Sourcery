@@ -833,34 +833,6 @@ class Repository:
                 )
                 for passage, page, document, score in rows
             ]
-            if len(source_rows) < limit and len(normalized_query) >= 4:
-                session.execute(text("SET LOCAL pg_trgm.word_similarity_threshold = 0.30"))
-                similarity = func.word_similarity(normalized_query, Passage.text)
-                fallback = select(Passage, Page, Document, similarity.label("similarity")) \
-                    .join(Page, Page.id == Passage.page_id) \
-                    .join(Document, Document.id == Passage.document_id) \
-                    .where(
-                        Passage.case_id == case_id,
-                        Page.quality_status.in_(search_statuses),
-                        literal(normalized_query).op("<%")(Passage.text),
-                    )
-                passage_ids = [row[0].id for row in rows]
-                if passage_ids:
-                    fallback = fallback.where(Passage.id.not_in(passage_ids))
-                fallback_rows = session.execute(
-                    fallback.order_by(similarity.desc(), Document.title, Page.page_number).limit(limit - len(source_rows))
-                ).all()
-                source_rows.extend(
-                    self._passage_result(
-                        session,
-                        passage,
-                        page,
-                        document,
-                        float(score),
-                        "PostgreSQL trigram word similarity fallback",
-                    )
-                    for passage, page, document, score in fallback_rows
-                )
             finding_rank = func.ts_rank_cd(Finding.search_vector, tsquery)
             finding_rows = session.execute(
                 select(Finding, finding_rank.label("rank"))
@@ -882,7 +854,47 @@ class Repository:
                 }
                 for finding, score in finding_rows
             ]
-            return (source_rows + finding_results)[:limit]
+            exact_results = sorted(
+                [*source_rows, *finding_results],
+                key=lambda result: (
+                    -result["score"],
+                    result["result_type"],
+                    result.get("passage_id", result.get("finding_id", "")),
+                ),
+            )[:limit]
+            if len(exact_results) >= limit or len(normalized_query) < 4:
+                return exact_results
+
+            session.execute(text("SET LOCAL pg_trgm.word_similarity_threshold = 0.30"))
+            similarity = func.word_similarity(normalized_query, Passage.text)
+            fallback = select(Passage, Page, Document, similarity.label("similarity")) \
+                .join(Page, Page.id == Passage.page_id) \
+                .join(Document, Document.id == Passage.document_id) \
+                .where(
+                    Passage.case_id == case_id,
+                    Page.quality_status.in_(search_statuses),
+                    literal(normalized_query).op("<%")(Passage.text),
+                )
+            passage_ids = [row[0].id for row in rows]
+            if passage_ids:
+                fallback = fallback.where(Passage.id.not_in(passage_ids))
+            fallback_rows = session.execute(
+                fallback.order_by(similarity.desc(), Document.title, Page.page_number)
+                .limit(limit - len(exact_results))
+            ).all()
+            # word_similarity scores are useful only within the fallback set; keep
+            # them after globally ranked exact FTS results rather than comparing them.
+            return exact_results + [
+                self._passage_result(
+                    session,
+                    passage,
+                    page,
+                    document,
+                    float(score),
+                    "PostgreSQL trigram word similarity fallback",
+                )
+                for passage, page, document, score in fallback_rows
+            ]
 
     def search_exact(self, *, case_id: str, phrase: str, limit: int = 20):
         limit = max(1, min(limit, 50))

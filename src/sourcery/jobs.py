@@ -346,6 +346,7 @@ class JobQueue:
                     Job.kind == "ocr_page",
                     Job.state == "succeeded",
                     Job.completed_at >= generated_at - timedelta(hours=1),
+                    Job.completed_at <= generated_at,
                 )
             )
             failed_captures = session.scalar(

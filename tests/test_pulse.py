@@ -272,6 +272,7 @@ def test_case_pulse_reports_ocr_workload_and_quality_attention(database):
             _job(case["id"], source["id"], kind="ocr_page", state="leased", suffix="ocr-leased"),
             _job(case["id"], source["id"], kind="ocr_page", state="failed", suffix="ocr-failed", completed_at=NOW - timedelta(minutes=4)),
             _job(case["id"], source["id"], kind="ocr_page", state="succeeded", suffix="ocr-succeeded", completed_at=NOW - timedelta(minutes=5)),
+            _job(case["id"], source["id"], kind="ocr_page", state="succeeded", suffix="ocr-future", completed_at=NOW + timedelta(minutes=5)),
         ])
         pages = session.scalars(select(Page).join(Document).where(Document.case_id == case["id"])).all()
         pages[0].quality_status = "ocr_quarantined"
@@ -305,7 +306,7 @@ def test_case_pulse_reports_ocr_workload_and_quality_attention(database):
         "leased": 1,
         "retrying": 1,
         "failed": 1,
-        "succeeded": 1,
+        "succeeded": 2,
         "oldest_pending_age_seconds": 420.0,
         "succeeded_last_hour": 1,
         "quarantined_pages": 1,

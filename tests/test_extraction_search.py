@@ -9,7 +9,7 @@ from sqlalchemy import select, text
 
 from sourcery.extract import PdfExtractor
 from sourcery.intake import IntakeService
-from sourcery.models import Asset, Capture, Document, Page, Passage, ProcessingRun
+from sourcery.models import Asset, Capture, Document, Finding, Page, Passage, ProcessingRun
 from sourcery.repository import Repository
 
 
@@ -337,3 +337,114 @@ def test_search_falls_back_to_trigram_for_an_ocr_transcription_error(database):
             "WHERE 'reprovison frontier' <% text"
         )).scalars())
     assert "ix_passages_text_trgm" in plan
+
+
+def test_search_caps_globally_ranked_exact_results_before_trigram_fallback(database):
+    repository = Repository(database)
+    case = repository.create_case(
+        name="Mixed search fixture",
+        purpose="Keep exact source and Finding search results ahead of fuzzy OCR recovery.",
+        research_questions=[],
+        source_policy={},
+    )
+    source = repository.create_source(
+        case_id=case["id"],
+        name="Mixed source",
+        publisher="Test publisher",
+        source_page_url="https://example.test/mixed",
+    )
+    exact_text = "reprovision briefing " * 8
+    fuzzy_text = "reprovison briefng from a scanned OCR page"
+    with database.session() as session:
+        asset = Asset(
+            sha256="d" * 64,
+            byte_size=1,
+            media_type="application/pdf",
+            storage_path="sha256/dd/ee/mixed-search.pdf",
+        )
+        capture = Capture(
+            id="capture_mixed_search",
+            case_id=case["id"],
+            source_id=source["id"],
+            url="https://example.test/mixed.pdf",
+            collector="test",
+            outcome="succeeded",
+        )
+        document = Document(
+            id="document_mixed_search",
+            case_id=case["id"],
+            source_id=source["id"],
+            capture_id=capture.id,
+            asset_sha256=asset.sha256,
+            title="Mixed search source",
+            status="processed",
+            page_count=2,
+        )
+        exact_page = Page(
+            id="page_mixed_exact",
+            document_id=document.id,
+            page_number=1,
+            source_label="1",
+            text=exact_text,
+            native_text=exact_text,
+            search_text_source="native",
+            quality_status="native_searchable",
+            char_count=len(exact_text),
+        )
+        fuzzy_page = Page(
+            id="page_mixed_fuzzy",
+            document_id=document.id,
+            page_number=2,
+            source_label="2",
+            text=fuzzy_text,
+            ocr_text=fuzzy_text,
+            search_text_source="ocr",
+            quality_status="ocr_searchable",
+            ocr_confidence=Decimal("90.0"),
+            char_count=len(fuzzy_text),
+        )
+        session.add_all((
+            asset,
+            capture,
+            document,
+            exact_page,
+            fuzzy_page,
+            Passage(
+                id="passage_mixed_exact",
+                page_id=exact_page.id,
+                document_id=document.id,
+                case_id=case["id"],
+                ordinal=1,
+                text=exact_text,
+            ),
+            Passage(
+                id="passage_mixed_fuzzy",
+                page_id=fuzzy_page.id,
+                document_id=document.id,
+                case_id=case["id"],
+                ordinal=1,
+                text=fuzzy_text,
+            ),
+            Finding(
+                id="finding_mixed_exact",
+                case_id=case["id"],
+                title="Prior analysis",
+                question="What does the evidence show?",
+                status="draft",
+                current_assessment="A reprovision briefing exists.",
+                content="A reprovision briefing exists.",
+                path="findings/mixed-search.md",
+                citations=[],
+                counterevidence=[],
+                coverage_limitations="Fixture only.",
+                authoring_agent="test",
+            ),
+        ))
+
+    results = repository.search(case_id=case["id"], query="reprovision briefing", limit=2)
+
+    assert [result["result_type"] for result in results] == ["source_passage", "finding"]
+    assert results[0]["match_reason"] == "PostgreSQL English full-text search"
+    assert results[1]["match_reason"] == "PostgreSQL English full-text search over prior Finding"
+    assert results[0]["score"] >= results[1]["score"]
+    assert all(result.get("page_id") != "page_mixed_fuzzy" for result in results)
