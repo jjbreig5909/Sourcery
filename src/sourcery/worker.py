@@ -1,7 +1,9 @@
 import os
 import signal
 import socket
+from dataclasses import asdict
 from datetime import date
+from pathlib import Path
 from threading import Event
 
 from sourcery.database import Database
@@ -9,10 +11,12 @@ from sourcery.extract import PdfExtractor
 from sourcery.federal_register import FederalRegisterConnector
 from sourcery.intake import IntakeService
 from sourcery.jobs import JobQueue
+from sourcery.ocr import OcrEngineError, OcrProfile, OcrRunner
+from sourcery.ocr_artifacts import OcrArtifactIntegrityError, OcrArtifactStore
 from sourcery.repository import Repository
 
 
-SUPPORTED_JOB_KINDS = ("poll_federal_register", "ingest_pdf")
+SUPPORTED_JOB_KINDS = ("poll_federal_register", "ingest_pdf", "ocr_page")
 
 
 class Worker:
@@ -24,6 +28,9 @@ class Worker:
         intake,
         extractor,
         connector,
+        ocr_runner=None,
+        ocr_artifact_store=None,
+        raw_dir=None,
         worker_id: str,
         lease_seconds: int,
         poll_seconds: float = 2.0,
@@ -33,6 +40,9 @@ class Worker:
         self.intake = intake
         self.extractor = extractor
         self.connector = connector
+        self.ocr_runner = ocr_runner
+        self.ocr_artifact_store = ocr_artifact_store
+        self.raw_dir = Path(raw_dir) if raw_dir is not None else None
         self.worker_id = worker_id
         self.lease_seconds = lease_seconds
         self.poll_seconds = poll_seconds
@@ -51,7 +61,12 @@ class Worker:
         try:
             result = self._dispatch(job, now=now)
         except Exception as error:
-            return self.queue.fail(job["id"], worker_id=self.worker_id, error=str(error), now=now)
+            failed = self.queue.fail(job["id"], worker_id=self.worker_id, error=str(error), now=now)
+            if job["kind"] == "ocr_page" and failed["state"] == "failed":
+                self.repository.mark_ocr_terminal_failure(
+                    job["payload"]["page_id"], warning_code="ocr_job_failed"
+                )
+            return failed
         return self.queue.succeed(job["id"], worker_id=self.worker_id, result=result, now=now)
 
     def run_forever(self) -> None:
@@ -75,6 +90,8 @@ class Worker:
             return self._poll_federal_register(job, now=now)
         if job["kind"] == "ingest_pdf":
             return self._ingest_pdf(job)
+        if job["kind"] == "ocr_page":
+            return self._ocr_page(job)
         raise ValueError(f"Unsupported job kind: {job['kind']}")
 
     def _poll_federal_register(self, job: dict, *, now=None) -> dict:
@@ -131,17 +148,75 @@ class Worker:
             "asset_sha256": acquired.asset_sha256,
         }
 
+    def _ocr_page(self, job: dict) -> dict:
+        if self.ocr_runner is None or self.ocr_artifact_store is None or self.raw_dir is None:
+            raise RuntimeError("OCR worker dependencies are not configured")
+        payload = job["payload"]
+        profile = self.ocr_runner.profile
+        if payload["profile_hash"] != profile.profile_hash:
+            raise ValueError("OCR job profile hash does not match the configured OCR profile")
+        page = self.repository.get_page_ocr_input(payload["page_id"])
+        if page is None:
+            raise KeyError(f"Unknown page: {payload['page_id']}")
+        raw_dir = self.raw_dir.resolve()
+        raw_path = (raw_dir / page["storage_path"]).resolve()
+        if not raw_path.is_relative_to(raw_dir):
+            raise ValueError("OCR asset path escapes the raw directory")
+        configuration = {"profile_hash": profile.profile_hash, **asdict(profile)}
+        try:
+            result = self.ocr_runner.run(raw_path, page["page_number"])
+            receipt = self.ocr_artifact_store.publish(
+                page["asset_sha256"], page["page_number"], profile, result
+            )
+        except OcrEngineError as error:
+            self.repository.record_ocr_attempt_failure(
+                page["page_id"],
+                tool="tesseract",
+                version=getattr(self.ocr_runner, "engine_version", "unknown"),
+                configuration=configuration,
+                code=error.code,
+                detail=error.detail,
+            )
+            raise
+        except (OcrArtifactIntegrityError, OSError) as error:
+            self.repository.record_ocr_attempt_failure(
+                page["page_id"],
+                tool="tesseract",
+                version=getattr(self.ocr_runner, "engine_version", "unknown"),
+                configuration=configuration,
+                code="ocr_artifact_error",
+                detail=str(error),
+            )
+            raise
+        stored = self.repository.record_ocr_success(
+            page["page_id"],
+            result=result,
+            receipt=receipt,
+            configuration=configuration,
+        )
+        return {"outcome": "ocr_processed", **stored}
+
 
 def build_worker(settings) -> Worker:
     database = Database(settings.database_url)
     repository = Repository(database, base_url=settings.base_url)
+    queue = JobQueue(database)
+    ocr_profile = OcrProfile(
+        language=settings.ocr_language,
+        timeout_seconds=settings.ocr_timeout_seconds,
+        render_dpi=settings.ocr_render_dpi,
+        min_confidence=settings.ocr_min_confidence,
+    )
     worker_id = settings.worker_id or f"{socket.gethostname()}:{os.getpid()}"
     return Worker(
-        queue=JobQueue(database),
+        queue=queue,
         repository=repository,
         intake=IntakeService(repository, raw_dir=settings.raw_dir, max_download_bytes=settings.max_download_bytes),
-        extractor=PdfExtractor(repository, raw_dir=settings.raw_dir),
+        extractor=PdfExtractor(repository, raw_dir=settings.raw_dir, queue=queue, ocr_profile=ocr_profile),
         connector=FederalRegisterConnector(),
+        ocr_runner=OcrRunner(ocr_profile),
+        ocr_artifact_store=OcrArtifactStore(settings.derived_dir),
+        raw_dir=settings.raw_dir,
         worker_id=worker_id,
         lease_seconds=settings.job_lease_seconds,
         poll_seconds=settings.worker_poll_seconds,

@@ -6,6 +6,8 @@ from sqlalchemy import delete, func, select
 
 from sourcery.ids import new_id
 from sourcery.models import Asset, Capture, Case, Document, Finding, Page, Passage, ProcessingRun, Source
+from sourcery.ocr import OcrResult
+from sourcery.ocr_artifacts import ArtifactReceipt
 
 
 class ExtractionIntegrityError(RuntimeError):
@@ -245,6 +247,139 @@ class Repository:
                 "storage_path": asset.storage_path,
                 "sha256": asset.sha256,
             }
+
+    def get_page_ocr_input(self, page_id: str) -> dict | None:
+        with self.database.session() as session:
+            row = session.execute(
+                select(Page, Document, Asset)
+                .join(Document, Document.id == Page.document_id)
+                .join(Asset, Asset.sha256 == Document.asset_sha256)
+                .where(Page.id == page_id)
+            ).one_or_none()
+            if row is None:
+                return None
+            page, document, asset = row
+            return {
+                "page_id": page.id,
+                "document_id": document.id,
+                "case_id": document.case_id,
+                "source_id": document.source_id,
+                "page_number": page.page_number,
+                "asset_sha256": asset.sha256,
+                "storage_path": asset.storage_path,
+            }
+
+    def record_ocr_success(
+        self,
+        page_id: str,
+        *,
+        result: OcrResult,
+        receipt: ArtifactReceipt,
+        configuration: dict,
+    ) -> dict:
+        completed_at = datetime.now(timezone.utc)
+        with self.database.session() as session:
+            row = session.execute(
+                select(Page, Document)
+                .join(Document, Document.id == Page.document_id)
+                .where(Page.id == page_id)
+                .with_for_update(of=Page)
+            ).one_or_none()
+            if row is None:
+                raise KeyError(f"Unknown page: {page_id}")
+            page, document = row
+            if result.status == "ocr_searchable":
+                page.text = result.text
+                page.search_text_source = "ocr"
+            else:
+                page.text = ""
+                page.search_text_source = "none"
+            page.ocr_text = result.text
+            page.quality_status = result.status
+            page.ocr_confidence = result.confidence
+            page.ocr_artifact_path = receipt.relative_path
+            page.char_count = len(page.text)
+            page.updated_at = completed_at
+            session.execute(delete(Passage).where(Passage.page_id == page.id))
+            if page.text.strip():
+                session.add(
+                    Passage(
+                        id=new_id("passage"),
+                        page_id=page.id,
+                        document_id=document.id,
+                        case_id=document.case_id,
+                        ordinal=1,
+                        text=page.text,
+                    )
+                )
+            session.add(
+                ProcessingRun(
+                    id=new_id("run"),
+                    document_id=document.id,
+                    page_id=page.id,
+                    tool=result.engine,
+                    version=result.engine_version,
+                    configuration=configuration,
+                    metrics={
+                        "confidence": result.confidence,
+                        "word_count": result.word_count,
+                        "alphanumeric_characters": result.alphanumeric_characters,
+                    },
+                    artifacts={
+                        "relative_path": receipt.relative_path,
+                        "text_sha256": receipt.text_sha256,
+                        "tsv_sha256": receipt.tsv_sha256,
+                        "receipt_sha256": receipt.receipt_sha256,
+                    },
+                    outcome="succeeded",
+                    warnings=list(result.warnings),
+                    completed_at=completed_at,
+                )
+            )
+            return {
+                "page_id": page.id,
+                "quality_status": page.quality_status,
+                "ocr_artifact_path": page.ocr_artifact_path,
+            }
+
+    def record_ocr_attempt_failure(
+        self,
+        page_id: str,
+        *,
+        tool: str,
+        version: str,
+        configuration: dict,
+        code: str,
+        detail: str,
+    ) -> None:
+        with self.database.session() as session:
+            page = session.scalar(select(Page).where(Page.id == page_id).with_for_update())
+            if page is None:
+                raise KeyError(f"Unknown page: {page_id}")
+            session.add(
+                ProcessingRun(
+                    id=new_id("run"),
+                    document_id=page.document_id,
+                    page_id=page.id,
+                    tool=tool,
+                    version=version,
+                    configuration=configuration,
+                    metrics={},
+                    artifacts={},
+                    outcome="failed",
+                    warnings=[code, detail],
+                    completed_at=datetime.now(timezone.utc),
+                )
+            )
+
+    def mark_ocr_terminal_failure(self, page_id: str, *, warning_code: str) -> None:
+        with self.database.session() as session:
+            page = session.scalar(select(Page).where(Page.id == page_id).with_for_update())
+            if page is None:
+                raise KeyError(f"Unknown page: {page_id}")
+            if page.quality_status == "ocr_pending":
+                page.quality_status = "ocr_failed"
+                page.updated_at = datetime.now(timezone.utc)
 
     def get_asset(self, sha256: str):
         with self.database.session() as session:

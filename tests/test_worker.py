@@ -262,7 +262,7 @@ def test_worker_records_handler_exception_for_retry(database):
     assert result["last_error"] == "parser failed"
 
 
-def test_worker_leaves_unsupported_ocr_job_queued_while_processing_supported_work(database):
+def test_worker_processes_higher_priority_supported_work_before_queued_ocr_job(database):
     queue = JobQueue(database)
     queue.enqueue(
         kind="ocr_page",
@@ -283,7 +283,7 @@ def test_worker_leaves_unsupported_ocr_job_queued_while_processing_supported_wor
         source_id=None,
         idempotency_key="fixture:supported-after-ocr",
         payload={"url": "https://example.test/supported.pdf"},
-        priority=50,
+        priority=100,
         now=NOW,
     )
     worker = _worker(

@@ -1,0 +1,181 @@
+from datetime import datetime, timezone
+
+import pytest
+from sqlalchemy import func, select
+
+from sourcery.models import Asset, Capture, Case, Document, Page, Passage, ProcessingRun, Source
+from sourcery.ocr import OcrResult
+from sourcery.ocr_artifacts import ArtifactReceipt
+from sourcery.repository import Repository
+
+
+@pytest.fixture
+def repository(database):
+    return Repository(database, base_url="http://sourcery.test")
+
+
+@pytest.fixture
+def pending_page(database):
+    with database.session() as session:
+        case = Case(
+            id="case_ocr_persistence",
+            slug="ocr-persistence",
+            name="OCR persistence",
+            purpose="Exercise durable OCR projections.",
+            research_questions=[],
+            source_policy={},
+        )
+        source = Source(
+            id="source_ocr_persistence",
+            case_id=case.id,
+            name="OCR source",
+            publisher="Test publisher",
+            source_page_url="https://example.test/ocr",
+        )
+        capture = Capture(
+            id="capture_ocr_persistence",
+            case_id=case.id,
+            source_id=source.id,
+            url="https://example.test/ocr.pdf",
+            collector="test",
+            outcome="succeeded",
+            completed_at=datetime.now(timezone.utc),
+        )
+        asset = Asset(
+            sha256="a" * 64,
+            byte_size=1,
+            media_type="application/pdf",
+            storage_path="sha256/aa/bb/" + "a" * 64 + ".pdf",
+        )
+        document = Document(
+            id="document_ocr_persistence",
+            case_id=case.id,
+            source_id=source.id,
+            capture_id=capture.id,
+            asset_sha256=asset.sha256,
+            title="OCR fixture",
+            status="processed",
+            page_count=1,
+        )
+        page = Page(
+            id="page_ocr_persistence",
+            document_id=document.id,
+            page_number=1,
+            source_label="1",
+            text="",
+            native_text="",
+            search_text_source="none",
+            quality_status="ocr_pending",
+            char_count=0,
+        )
+        session.add_all((case, source, asset))
+        session.flush()
+        session.add(capture)
+        session.flush()
+        session.add(document)
+        session.flush()
+        session.add(page)
+    return page
+
+
+@pytest.fixture
+def ocr_result():
+    return OcrResult(
+        text="Frontier evidence makes this page searchable.",
+        tsv="fixture-tsv",
+        confidence=91.4,
+        word_count=6,
+        alphanumeric_characters=37,
+        status="ocr_searchable",
+        warnings=(),
+        engine="tesseract",
+        engine_version="5.5.0",
+    )
+
+
+@pytest.fixture
+def quarantined_result():
+    return OcrResult(
+        text="quarantineonlytoken weak OCR layer",
+        tsv="fixture-tsv",
+        confidence=52.0,
+        word_count=5,
+        alphanumeric_characters=31,
+        status="ocr_quarantined",
+        warnings=("ocr_low_confidence",),
+        engine="tesseract",
+        engine_version="5.5.0",
+    )
+
+
+@pytest.fixture
+def receipt():
+    return ArtifactReceipt(
+        relative_path="ocr/aa/" + "a" * 64 + "/page-0001/profile",
+        text_sha256="b" * 64,
+        tsv_sha256="c" * 64,
+        receipt_sha256="d" * 64,
+    )
+
+
+def _configuration():
+    return {"profile_hash": "profile-fixture", "language": "eng"}
+
+
+def test_accepted_ocr_selects_text_and_rebuilds_one_passage(
+    repository, database, pending_page, ocr_result, receipt
+):
+    repository.record_ocr_success(
+        pending_page.id, result=ocr_result, receipt=receipt, configuration=_configuration()
+    )
+
+    page = repository.get_page(pending_page.id)
+    with database.session() as session:
+        passage_count = session.scalar(
+            select(func.count()).select_from(Passage).where(Passage.page_id == pending_page.id)
+        )
+    assert page["quality_status"] == "ocr_searchable"
+    assert page["search_text_source"] == "ocr"
+    assert page["text"] == ocr_result.text
+    assert passage_count == 1
+    assert repository.search(case_id=page["case_id"], query="frontier", limit=10)[0]["page_id"] == pending_page.id
+
+
+def test_quarantined_ocr_is_retained_but_not_searchable(
+    repository, pending_page, quarantined_result, receipt
+):
+    repository.record_ocr_success(
+        pending_page.id,
+        result=quarantined_result,
+        receipt=receipt,
+        configuration=_configuration(),
+    )
+
+    page = repository.get_page(pending_page.id)
+    assert page["ocr_text"] == quarantined_result.text
+    assert page["text"] == ""
+    assert page["search_text_source"] == "none"
+    assert repository.search(case_id=page["case_id"], query="quarantineonlytoken", limit=10) == []
+
+
+def test_ocr_attempt_failure_keeps_page_pending_until_terminal(repository, pending_page, database):
+    repository.record_ocr_attempt_failure(
+        pending_page.id,
+        tool="tesseract",
+        version="5.5.0",
+        configuration=_configuration(),
+        code="ocr_engine_error",
+        detail="fixture failure",
+    )
+    assert repository.get_page(pending_page.id)["quality_status"] == "ocr_pending"
+
+    repository.mark_ocr_terminal_failure(pending_page.id, warning_code="ocr_engine_error")
+
+    with database.session() as session:
+        failed_runs = session.scalar(
+            select(func.count())
+            .select_from(ProcessingRun)
+            .where(ProcessingRun.page_id == pending_page.id, ProcessingRun.outcome == "failed")
+        )
+    assert repository.get_page(pending_page.id)["quality_status"] == "ocr_failed"
+    assert failed_runs == 1
