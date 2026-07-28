@@ -1,4 +1,5 @@
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
@@ -11,9 +12,11 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
+    text as sql_text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -95,16 +98,39 @@ class Document(Base):
 
 class Page(Base):
     __tablename__ = "pages"
-    __table_args__ = (UniqueConstraint("document_id", "page_number"),)
+    __table_args__ = (
+        UniqueConstraint("document_id", "page_number"),
+        CheckConstraint(
+            "quality_status IN ("
+            "'unclassified', 'native_searchable', 'blank', 'ocr_pending', "
+            "'ocr_searchable', 'ocr_quarantined', 'ocr_failed'"
+            ")",
+            name="ck_pages_quality_status",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
     page_number: Mapped[int] = mapped_column(Integer, nullable=False)
     source_label: Mapped[str] = mapped_column(String(80), nullable=False)
     text: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    extraction_status: Mapped[str] = mapped_column(String(40), nullable=False)
+    native_text: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    ocr_text: Mapped[str | None] = mapped_column(Text)
+    search_text_source: Mapped[str] = mapped_column(
+        String(20), default="none", server_default="none", nullable=False
+    )
+    quality_status: Mapped[str] = mapped_column(String(40), nullable=False)
+    ocr_confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 1))
+    quality_signals: Mapped[dict] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=sql_text("'{}'::jsonb"),
+        nullable=False,
+    )
+    ocr_artifact_path: Mapped[str | None] = mapped_column(Text)
     char_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class Passage(Base):
@@ -112,6 +138,12 @@ class Passage(Base):
     __table_args__ = (
         UniqueConstraint("page_id", "ordinal"),
         Index("ix_passages_search_vector", "search_vector", postgresql_using="gin"),
+        Index(
+            "ix_passages_text_trgm",
+            "text",
+            postgresql_using="gin",
+            postgresql_ops={"text": "gin_trgm_ops"},
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -131,9 +163,22 @@ class ProcessingRun(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    page_id: Mapped[str | None] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
     tool: Mapped[str] = mapped_column(String(120), nullable=False)
     version: Mapped[str] = mapped_column(String(80), nullable=False)
     configuration: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    metrics: Mapped[dict] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=sql_text("'{}'::jsonb"),
+        nullable=False,
+    )
+    artifacts: Mapped[dict] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=sql_text("'{}'::jsonb"),
+        nullable=False,
+    )
     outcome: Mapped[str] = mapped_column(String(40), nullable=False)
     warnings: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

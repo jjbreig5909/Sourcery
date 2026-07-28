@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from collections.abc import Collection
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -100,7 +101,56 @@ class JobQueue:
             job = session.get(Job, inserted_id) if inserted_id else session.scalar(
                 select(Job).where(Job.idempotency_key == idempotency_key)
             )
-            return _job_dict(job)
+            return {**_job_dict(job), "created": inserted_id is not None}
+
+    def enqueue_ocr_page(
+        self,
+        *,
+        page_id: str,
+        case_id: str,
+        source_id: str | None,
+        profile_hash: str,
+        reason: str,
+        priority: int = 20,
+        force_request_id: str | None = None,
+    ) -> dict:
+        suffix = force_request_id or profile_hash
+        idempotency_key = f"ocr:{page_id}:{suffix}"
+        created_at = _utc()
+        payload = {"page_id": page_id, "profile_hash": profile_hash, "reason": reason}
+        with self.database.session() as session:
+            inserted_id = session.scalar(
+                insert(Job)
+                .values(
+                    id=new_id("job"),
+                    case_id=case_id,
+                    source_id=source_id,
+                    kind="ocr_page",
+                    idempotency_key=idempotency_key,
+                    payload=payload,
+                    priority=priority,
+                    max_attempts=3,
+                    available_at=created_at,
+                    created_at=created_at,
+                    updated_at=created_at,
+                )
+                .on_conflict_do_nothing(index_elements=[Job.idempotency_key])
+                .returning(Job.id)
+            )
+            job = session.get(Job, inserted_id) if inserted_id else session.scalar(
+                select(Job).where(Job.idempotency_key == idempotency_key).with_for_update()
+            )
+            if (
+                inserted_id is None
+                and force_request_id is None
+                and job.state in {"queued", "leased"}
+                and priority > job.priority
+            ):
+                job.priority = priority
+                job.payload = {**job.payload, "reason": reason}
+                job.updated_at = created_at
+            session.flush()
+            return {**_job_dict(job), "created": inserted_id is not None}
 
     def configure_feed(
         self,
@@ -281,7 +331,50 @@ class JobQueue:
                 select(func.count())
                 .select_from(Page)
                 .join(Document)
-                .where(Document.case_id == case_id, Page.char_count > 0)
+                .where(
+                    Document.case_id == case_id,
+                    Page.quality_status.in_(("native_searchable", "ocr_searchable")),
+                )
+            )
+            page_state_counts = dict(
+                session.execute(
+                    select(Page.quality_status, func.count())
+                    .join(Document)
+                    .where(Document.case_id == case_id)
+                    .group_by(Page.quality_status)
+                ).all()
+            )
+            categories = {
+                "unclassified_pages": page_state_counts.get("unclassified", 0),
+                "native_searchable_pages": page_state_counts.get("native_searchable", 0),
+                "ocr_searchable_pages": page_state_counts.get("ocr_searchable", 0),
+                "pending_ocr_pages": page_state_counts.get("ocr_pending", 0),
+                "quarantined_ocr_pages": page_state_counts.get("ocr_quarantined", 0),
+                "failed_ocr_pages": page_state_counts.get("ocr_failed", 0),
+                "blank_pages": page_state_counts.get("blank", 0),
+            }
+            ocr_state_counts = dict(
+                session.execute(
+                    select(Job.state, func.count())
+                    .where(Job.case_id == case_id, Job.kind == "ocr_page")
+                    .group_by(Job.state)
+                ).all()
+            )
+            oldest_ocr_pending = session.scalar(
+                select(func.min(Job.created_at)).where(
+                    Job.case_id == case_id,
+                    Job.kind == "ocr_page",
+                    Job.state == "queued",
+                )
+            )
+            ocr_succeeded_last_hour = session.scalar(
+                select(func.count()).select_from(Job).where(
+                    Job.case_id == case_id,
+                    Job.kind == "ocr_page",
+                    Job.state == "succeeded",
+                    Job.completed_at >= generated_at - timedelta(hours=1),
+                    Job.completed_at <= generated_at,
+                )
             )
             failed_captures = session.scalar(
                 select(func.count())
@@ -307,6 +400,26 @@ class JobQueue:
                 "expired_leases": expired_leases,
                 "waiting_to_retry": waiting_to_retry,
             }
+            ocr_jobs = {
+                "queued": ocr_state_counts.get("queued", 0),
+                "leased": ocr_state_counts.get("leased", 0),
+                "retrying": session.scalar(
+                    select(func.count()).select_from(Job).where(
+                        Job.case_id == case_id,
+                        Job.kind == "ocr_page",
+                        Job.state == "queued",
+                        Job.attempts > 0,
+                    )
+                ),
+                "failed": ocr_state_counts.get("failed", 0),
+                "succeeded": ocr_state_counts.get("succeeded", 0),
+                "oldest_pending_age_seconds": (
+                    max(0.0, (generated_at - oldest_ocr_pending).total_seconds())
+                    if oldest_ocr_pending is not None else None
+                ),
+                "succeeded_last_hour": ocr_succeeded_last_hour,
+                "quarantined_pages": categories["quarantined_ocr_pages"],
+            }
             coverage = {
                 "known_documents": known_documents,
                 "acquired_documents": known_documents,
@@ -318,6 +431,7 @@ class JobQueue:
                 "incomplete_captures": incomplete_captures,
                 "quarantined_documents": quarantined_documents,
                 "searchable_percent": round((searchable_pages / known_pages * 100), 1) if known_pages else 0.0,
+                **categories,
             }
             reasons = []
             if jobs["failed"]:
@@ -334,8 +448,27 @@ class JobQueue:
                 )
             if quarantined_documents:
                 reasons.append(_count_phrase(quarantined_documents, "document is quarantined", "documents are quarantined"))
+            if categories["pending_ocr_pages"]:
+                reasons.append(_count_phrase(categories["pending_ocr_pages"], "page is pending OCR", "pages are pending OCR"))
+            if categories["quarantined_ocr_pages"]:
+                reasons.append(_count_phrase(categories["quarantined_ocr_pages"], "page has quarantined OCR", "pages have quarantined OCR"))
+            if categories["failed_ocr_pages"]:
+                reasons.append(_count_phrase(categories["failed_ocr_pages"], "page failed OCR", "pages failed OCR"))
+            if categories["unclassified_pages"]:
+                reasons.append(_count_phrase(categories["unclassified_pages"], "page is unclassified", "pages are unclassified"))
+            qualification = (
+                f"Search covers {searchable_pages} of {known_pages} known pages; "
+                f"{unsearchable_pages} pages are currently outside search."
+            )
             if unsearchable_pages:
-                reasons.append(_count_phrase(unsearchable_pages, "page is not searchable", "pages are not searchable"))
+                qualification += (
+                    f" {categories['pending_ocr_pages']} pending OCR pages, "
+                    f"{categories['quarantined_ocr_pages']} quarantined OCR pages, "
+                    f"{categories['failed_ocr_pages']} failed OCR pages, "
+                    f"{categories['unclassified_pages']} unclassified pages, and "
+                    f"{categories['blank_pages']} blank "
+                    f"{'page is' if categories['blank_pages'] == 1 else 'pages are'} intentionally outside search."
+                )
             return {
                 "case_id": case.id,
                 "case_name": case.name,
@@ -353,6 +486,7 @@ class JobQueue:
                     for feed in feed_rows
                 ],
                 "jobs": jobs,
+                "ocr_jobs": ocr_jobs,
                 "coverage": coverage,
                 "recent_failures": [
                     {
@@ -366,22 +500,40 @@ class JobQueue:
                 ],
                 "attention_required": bool(reasons),
                 "attention_reasons": reasons,
-                "coverage_qualification": (
-                    f"Search covers {searchable_pages} of {known_pages} known pages; "
-                    f"{unsearchable_pages} pages are currently outside search."
-                ),
+                "coverage_qualification": qualification,
             }
 
-    def claim(self, *, worker_id: str, lease_seconds: int, now: datetime | None = None) -> dict | None:
+    def claim(
+        self,
+        *,
+        worker_id: str,
+        lease_seconds: int,
+        now: datetime | None = None,
+        kinds: Collection[str] | None = None,
+    ) -> dict | None:
         claimed_at = _utc(now)
+        claimed_kinds = tuple(dict.fromkeys(kinds)) if kinds is not None else None
+        if claimed_kinds == ():
+            return None
         with self.database.session() as session:
+            expired_filters = [
+                Job.state == "leased",
+                Job.leased_until < claimed_at,
+                Job.attempts >= Job.max_attempts,
+            ]
+            candidate_filters = [
+                Job.attempts < Job.max_attempts,
+                or_(
+                    and_(Job.state == "queued", Job.available_at <= claimed_at),
+                    and_(Job.state == "leased", Job.leased_until < claimed_at),
+                ),
+            ]
+            if claimed_kinds is not None:
+                expired_filters.append(Job.kind.in_(claimed_kinds))
+                candidate_filters.append(Job.kind.in_(claimed_kinds))
             session.execute(
                 update(Job)
-                .where(
-                    Job.state == "leased",
-                    Job.leased_until < claimed_at,
-                    Job.attempts >= Job.max_attempts,
-                )
+                .where(*expired_filters)
                 .values(
                     state="failed",
                     last_error="Job lease expired after the final allowed attempt",
@@ -394,13 +546,7 @@ class JobQueue:
             )
             candidate = session.scalar(
                 select(Job)
-                .where(
-                    Job.attempts < Job.max_attempts,
-                    or_(
-                        and_(Job.state == "queued", Job.available_at <= claimed_at),
-                        and_(Job.state == "leased", Job.leased_until < claimed_at),
-                    ),
-                )
+                .where(*candidate_filters)
                 .order_by(Job.priority.desc(), Job.available_at, Job.created_at)
                 .with_for_update(skip_locked=True)
                 .limit(1)

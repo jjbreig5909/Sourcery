@@ -7,6 +7,18 @@
   <link rel="stylesheet" href="{{ url_for('static', path='/lightbox.css') }}">
 </head>
 <body>
+  {% set search_text_source = page.search_text_source | default("none", true) %}
+  {% set quality_status = page.quality_status | default("unclassified", true) %}
+  {% set quality_signals = page.quality_signals | default({}, true) %}
+  {% set processing = page.processing | default([], true) %}
+  {% set selected_processing = processing[0] if processing else none %}
+  {% set current_processing = page.current_processing | default([], true) %}
+  {% set current_attempt = current_processing[0] if current_processing else none %}
+  {% set processing_configuration = selected_processing.configuration | default({}, true) if selected_processing else {} %}
+  {% set profile_hash = processing_configuration.profile_hash | default(none, true) %}
+  {% set ocr_confidence = page.ocr_confidence | default(none) %}
+  {% set warning_codes = page.warning_codes | default([], true) %}
+  {% set text_layer = {"native": "Native PDF text", "ocr": "OCR-derived text"}.get(search_text_source, "No searchable text") %}
   <header class="receipt-rail">
     <div>
       <span class="wordmark">Sourcery Lightbox</span>
@@ -34,20 +46,40 @@
       </nav>
 
       <p class="eyebrow">Extracted evidence</p>
+      <section class="layer-ticket" aria-label="Text layer receipt">
+        <span class="layer-ticket__stub">Text layer</span>
+        <div>
+          <strong>{{ text_layer }}</strong>
+          <span>Original PDF remains in the viewer at left.</span>
+        </div>
+      </section>
       <h1>{{ page.document_title }}</h1>
       <div class="extracted-text">{{ highlighted_text }}</div>
+
+      {% if quality_status in ["ocr_pending", "ocr_quarantined", "ocr_failed"] %}
+        <p class="search-status" role="status">
+          {% if quality_status == "ocr_pending" %}
+            OCR is pending. Not included in normal search.
+          {% elif quality_status == "ocr_quarantined" %}
+            OCR text is quarantined for review. Not included in normal search.
+          {% else %}
+            OCR could not be completed. Not included in normal search.
+          {% endif %}
+        </p>
+      {% endif %}
 
       <aside class="provenance">
         <h2>Receipt</h2>
         <dl>
           <div><dt>Original source</dt><dd><a href="{{ page.source_url }}">{{ page.source_url }}</a></dd></div>
           <div><dt>Acquired</dt><dd>{{ page.acquired_at }}</dd></div>
-          <div><dt>Extraction</dt><dd>{% if page.processing %}{{ page.processing[0].tool }} {{ page.processing[0].version }} · {{ page.processing[0].outcome }}{% else %}Not recorded{% endif %}</dd></div>
-          <div><dt>Page state</dt><dd>{{ page.extraction_status }}</dd></div>
+          <div><dt>Quality status</dt><dd>{{ quality_status }}</dd></div>
+          <div><dt>Profile</dt><dd>{% if profile_hash %}<code>{{ profile_hash }}</code>{% else %}Not recorded{% endif %}{% if processing_configuration.language %} · language {{ processing_configuration.language }}{% endif %}{% if processing_configuration.render_dpi %} · {{ processing_configuration.render_dpi }} DPI{% endif %}</dd></div>
+          <div><dt>Engine</dt><dd>{% if selected_processing %}{{ selected_processing.tool }} {{ selected_processing.version }} · {{ selected_processing.outcome }}{% else %}Not recorded{% endif %}</dd></div>
+          {% if current_attempt %}<div><dt>Latest OCR attempt</dt><dd>{{ current_attempt.tool }} {{ current_attempt.version }} · {{ current_attempt.outcome }}{% if current_attempt.configuration.profile_hash %} · <code>{{ current_attempt.configuration.profile_hash }}</code>{% endif %}</dd></div>{% endif %}
+          {% if ocr_confidence is not none %}<div><dt>OCR confidence</dt><dd>{{ "%.1f" | format(ocr_confidence) }}%</dd></div>{% endif %}
+          <div><dt>{% if current_attempt %}Latest attempt warning codes{% else %}Warning codes{% endif %}</dt><dd>{% if warning_codes %}{{ warning_codes | join(", ") }}{% else %}None{% endif %}</dd></div>
         </dl>
-        {% if page.processing and page.processing[0].warnings %}
-          <div class="warning">{{ page.processing[0].warnings | join('; ') }}</div>
-        {% endif %}
       </aside>
 
       <section

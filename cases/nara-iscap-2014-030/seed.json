@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "case": {
+    "name": "NARA ISCAP 2014-030 — Document 1",
+    "purpose": "Answer one exact-page research question from a public declassified scan while preserving its immutable original and OCR lineage.",
+    "research_questions": [
+      "What aircraft interested the President, and what had happened to it?"
+    ],
+    "source_policy": {
+      "approved_hosts": [
+        "www.archives.gov"
+      ],
+      "approved_path_prefixes": [
+        "/files/declassification/iscap/pdf/"
+      ]
+    }
+  },
+  "source": {
+    "name": "NARA ISCAP releases",
+    "publisher": "National Archives and Records Administration",
+    "source_type": "official_repository",
+    "source_page_url": "https://www.archives.gov/declassification/iscap/releases"
+  },
+  "documents": [
+    {
+      "title": "ISCAP Appeal 2014-030 — Document 1",
+      "source_date": "1961-02-28",
+      "url": "https://www.archives.gov/files/declassification/iscap/pdf/2014-030-document-1-release-508-complete.pdf"
+    }
+  ],
+  "research_fixture": {
+    "question": "What aircraft interested the President, and what had happened to it?",
+    "searches": [
+      "P4Y aircraft frontier"
+    ],
+    "expected_page_number": 1
+  }
+}

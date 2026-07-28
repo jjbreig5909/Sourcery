@@ -11,7 +11,9 @@ from sourcery.feeds import configure_feed
 from sourcery.findings import FindingService
 from sourcery.intake import IntakeService
 from sourcery.jobs import JobQueue
+from sourcery.librarian import Librarian
 from sourcery.manifests import load_manifest
+from sourcery.ocr import OcrProfile
 from sourcery.repository import Repository
 from sourcery.worker import build_worker
 
@@ -86,6 +88,16 @@ def _parser():
     coverage.add_argument("case_id")
     pulse = commands.add_parser("pulse", help="Report one Case's feed, job, failure, and coverage status")
     pulse.add_argument("case_id")
+    reclassify = commands.add_parser(
+        "reclassify-case",
+        help="Reclassify original PDF pages without changing evidence IDs",
+    )
+    reclassify.add_argument("case_id")
+    reclassify.add_argument("--enqueue-ocr", action="store_true")
+    reprocess = commands.add_parser("request-reprocessing", help="Request controlled OCR reprocessing for one Page")
+    reprocess.add_argument("page_id")
+    reprocess.add_argument("--reason", required=True)
+    reprocess.add_argument("--force", action="store_true")
     finding = commands.add_parser("create-finding", help="Create a Finding from a JSON payload")
     finding.add_argument("payload", type=Path)
     commands.add_parser("stats", help="Report corpus totals")
@@ -114,13 +126,27 @@ def main():
         result = repository.get_case_coverage(args.case_id)
     elif args.command == "pulse":
         result = JobQueue(repository.database).get_case_pulse(args.case_id)
+    elif args.command == "reclassify-case":
+        result = extractor.reclassify_case(args.case_id, enqueue_ocr=args.enqueue_ocr)
+    elif args.command == "request-reprocessing":
+        ocr_profile = OcrProfile(
+            language=_settings.ocr_language,
+            timeout_seconds=_settings.ocr_timeout_seconds,
+            render_dpi=_settings.ocr_render_dpi,
+            min_confidence=_settings.ocr_min_confidence,
+        )
+        result = Librarian(
+            repository,
+            operations=JobQueue(repository.database),
+            ocr_profile=ocr_profile,
+        ).request_reprocessing(page_id=args.page_id, reason=args.reason, force=args.force)
     elif args.command == "create-finding":
         result = finding_service.create_finding(**json.loads(args.payload.read_text(encoding="utf-8")))
     elif args.command == "stats":
         result = repository.corpus_stats()
     else:
         raise AssertionError(args.command)
-    print(json.dumps(result, indent=2, ensure_ascii=False))
+    print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":
