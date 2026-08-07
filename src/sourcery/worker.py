@@ -221,7 +221,7 @@ class Worker:
     def _recheck_thread_watches(self, job: dict) -> dict:
         if self.thread_watches is None:
             raise RuntimeError("Thread Watch service is not configured")
-        return self.thread_watches.run_thread_watches_for_document(
+        return self.thread_watches.run_watches_for_document(
             case_id=job["case_id"],
             document_id=job["payload"]["document_id"],
         )
