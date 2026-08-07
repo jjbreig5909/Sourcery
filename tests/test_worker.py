@@ -252,7 +252,7 @@ class FakeThreadWatches:
         self.calls.append(("has_enabled", case_id))
         return self.enabled
 
-    def run_thread_watches_for_document(self, *, case_id, document_id):
+    def run_watches_for_document(self, *, case_id, document_id):
         self.calls.append(("run", case_id, document_id))
         return {"document_id": document_id, "watch_runs": []}
 
