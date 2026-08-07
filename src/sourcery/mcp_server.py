@@ -1,6 +1,7 @@
 from mcp.server.fastmcp import FastMCP
 
 from sourcery.config import get_settings
+from sourcery.compounds import CaseCompoundsService
 from sourcery.corkboard import CorkboardService
 from sourcery.database import Database
 from sourcery.findings import FindingService
@@ -8,11 +9,14 @@ from sourcery.jobs import JobQueue
 from sourcery.librarian import Librarian
 from sourcery.ocr import OcrProfile
 from sourcery.repository import Repository
+from sourcery.scout import CollectionScoutService
 
 
 settings = get_settings()
 database = Database(settings.database_url)
 repository = Repository(database, base_url=settings.base_url)
+compounds = CaseCompoundsService(database, repository, findings_dir=settings.findings_dir)
+scouts = CollectionScoutService(database, repository)
 ocr_profile = OcrProfile(
     language=settings.ocr_language,
     timeout_seconds=settings.ocr_timeout_seconds,
@@ -25,6 +29,8 @@ librarian = Librarian(
     CorkboardService(database, repository),
     JobQueue(database),
     ocr_profile,
+    compounds=compounds,
+    scouts=scouts,
 )
 
 mcp = FastMCP(
@@ -111,6 +117,18 @@ def inspect_provenance(document_id: str) -> dict:
 def corpus_stats() -> dict:
     """Return bounded aggregate corpus counts without bulk source text."""
     return librarian.corpus_stats()
+
+
+@mcp.tool()
+def list_collection_proposals(state: str = "pending", limit: int = 50) -> dict:
+    """List bounded metadata-only collection proposals; this tool cannot approve or acquire a source."""
+    return librarian.list_collection_proposals(state=state, limit=limit)
+
+
+@mcp.tool()
+def get_collection_proposal(proposal_id: str) -> dict:
+    """Read one immutable collection proposal and its discovery receipt; no source bytes are returned."""
+    return librarian.get_collection_proposal(proposal_id)
 
 
 @mcp.tool()
@@ -233,9 +251,105 @@ def get_thread_watch(corkboard_id: str, edge_id: str) -> dict:
 
 
 @mcp.tool()
+def set_thread_watch_enabled(corkboard_id: str, edge_id: str, enabled: bool) -> dict:
+    """Explicitly enable or disable one bounded Thread Watch without changing its evidence receipts."""
+    return librarian.set_thread_watch_enabled(corkboard_id=corkboard_id, edge_id=edge_id, enabled=enabled)
+
+
+@mcp.tool()
 def list_findings_needing_recheck(case_id: str, limit: int = 20) -> dict:
-    """List Findings with later watched-edge candidate receipts; this never changes canonical Markdown."""
+    """List Case Findings beside later watched-edge candidates; this never changes canonical Markdown."""
     return librarian.list_findings_needing_recheck(case_id, limit=limit)
+
+
+@mcp.tool()
+def propose_finding_recheck(finding_id: str, status: str, assessment: str, rationale: str, evidence_refs: list[dict], author: str, authoring_model: str = "") -> dict:
+    """Record a cited Finding recheck proposal; only browser review can alter canonical Markdown."""
+    return librarian.propose_finding_recheck(finding_id=finding_id, status=status, assessment=assessment, rationale=rationale, evidence_refs=evidence_refs, author=author, authoring_model=authoring_model or None)
+
+
+@mcp.tool()
+def get_finding_recheck(finding_id: str, proposal_id: str = "") -> dict:
+    """Read immutable Finding recheck proposals and decisions as untrusted evidence."""
+    return librarian.get_finding_recheck(finding_id, proposal_id or None)
+
+
+@mcp.tool()
+def search_timeline(
+    case_id: str = "",
+    entity_concept_id: str = "",
+    query: str = "",
+    start_date: str = "",
+    end_date: str = "",
+    limit: int = 100,
+) -> dict:
+    """Return a bounded source-date timeline; unknown dates are separate from chronology."""
+    return librarian.search_timeline(
+        case_id=case_id or None,
+        entity_concept_id=entity_concept_id or None,
+        query=query or None,
+        start_date=start_date or None,
+        end_date=end_date or None,
+        limit=limit,
+    )
+
+
+@mcp.tool()
+def create_entity_concept(
+    name: str,
+    entity_type: str,
+    aliases: list[str],
+    member_entity_ids: list[str],
+) -> dict:
+    """Create or link one reviewed cross-Case entity concept; aliases fail closed on collisions."""
+    return librarian.create_entity_concept(
+        name=name,
+        entity_type=entity_type,
+        aliases=aliases,
+        member_entity_ids=member_entity_ids,
+    )
+
+
+@mcp.tool()
+def lookup_entity_concepts(query: str, entity_type: str = "", limit: int = 20) -> dict:
+    """Search reviewed cross-Case concepts and their Case-local members, never anonymous mentions."""
+    return librarian.lookup_entity_concepts(query, entity_type or None, limit)
+
+
+@mcp.tool()
+def add_document_relationship(
+    parent_document_id: str,
+    child_document_id: str,
+    relationship_type: str,
+    rationale: str,
+    established_by: str,
+) -> dict:
+    """Record an explicit reviewed genealogy receipt; no relationship is inferred from text or hashes."""
+    return librarian.add_document_relationship(
+        parent_document_id=parent_document_id,
+        child_document_id=child_document_id,
+        relationship_type=relationship_type,
+        rationale=rationale,
+        established_by=established_by,
+    )
+
+
+@mcp.tool()
+def inspect_document_genealogy(document_id: str) -> dict:
+    """Read explicit document relationship receipts and deterministic shared-Asset duplicates."""
+    return librarian.inspect_document_genealogy(document_id)
+
+
+@mcp.tool()
+def compare_documents(old_document_id: str, new_document_id: str, max_changes: int = 100) -> dict:
+    """Compare bounded retained Page text without claiming redaction or intent."""
+    return librarian.compare_documents(old_document_id, new_document_id, max_changes=max_changes)
+
+
+@mcp.tool()
+def inspect_source_independence(page_ids: list[str]) -> dict:
+    """Count transparent source-diversity indicators; this never declares sources independent."""
+    return librarian.inspect_source_independence(page_ids)
 
 
 @mcp.tool()

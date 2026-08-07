@@ -691,6 +691,9 @@ class CorkboardService:
     def get_thread_watch(self, corkboard_id, edge_id):
         return self.thread_watches.get_thread_watch(corkboard_id, edge_id)
 
+    def set_thread_watch_enabled(self, *, corkboard_id, edge_id, enabled):
+        return self.thread_watches.set_enabled(corkboard_id=corkboard_id, edge_id=edge_id, enabled=enabled)
+
     def run_thread_watches_for_document(self, *, case_id, document_id):
         return self.thread_watches.run_watches_for_document(case_id=case_id, document_id=document_id)
 

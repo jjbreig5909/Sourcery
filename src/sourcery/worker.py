@@ -14,10 +14,11 @@ from sourcery.jobs import JobQueue, LeaseLost
 from sourcery.ocr import OcrEngineError, OcrProfile, OcrRunner
 from sourcery.ocr_artifacts import OcrArtifactIntegrityError, OcrArtifactStore
 from sourcery.repository import Repository
+from sourcery.scout import CollectionScoutService
 from sourcery.thread_watch import ThreadWatchService
 
 
-SUPPORTED_JOB_KINDS = ("poll_federal_register", "ingest_pdf", "ocr_page", "recheck_thread_watches")
+SUPPORTED_JOB_KINDS = ("poll_federal_register", "scout_federal_register", "ingest_pdf", "ocr_page", "recheck_thread_watches")
 
 
 class OcrAttemptFailure(RuntimeError):
@@ -58,6 +59,7 @@ class Worker:
         ocr_runner=None,
         ocr_artifact_store=None,
         thread_watches=None,
+        scouts=None,
         raw_dir=None,
         worker_id: str,
         lease_seconds: int,
@@ -71,6 +73,7 @@ class Worker:
         self.ocr_runner = ocr_runner
         self.ocr_artifact_store = ocr_artifact_store
         self.thread_watches = thread_watches
+        self.scouts = scouts
         self.raw_dir = Path(raw_dir) if raw_dir is not None else None
         self.worker_id = worker_id
         self.lease_seconds = lease_seconds
@@ -81,6 +84,7 @@ class Worker:
         now = now or datetime.now(timezone.utc)
         self.repository.recover_expired_terminal_ocr_jobs(now=now)
         self.queue.schedule_due_feeds(now=now)
+        self.queue.schedule_due_scout_watches(now=now)
         job = self.queue.claim(
             worker_id=self.worker_id,
             lease_seconds=self.lease_seconds,
@@ -127,6 +131,8 @@ class Worker:
     def _dispatch(self, job: dict, *, now=None) -> dict:
         if job["kind"] == "poll_federal_register":
             return self._poll_federal_register(job, now=now)
+        if job["kind"] == "scout_federal_register":
+            return self._scout_federal_register(job, now=now)
         if job["kind"] == "ingest_pdf":
             return self._ingest_pdf(job)
         if job["kind"] == "ocr_page":
@@ -134,6 +140,11 @@ class Worker:
         if job["kind"] == "recheck_thread_watches":
             return self._recheck_thread_watches(job)
         raise ValueError(f"Unsupported job kind: {job['kind']}")
+
+    def _scout_federal_register(self, job: dict, *, now=None) -> dict:
+        if self.scouts is None:
+            raise RuntimeError("Collection Scout service is not configured")
+        return self.scouts.run_federal_register_watch(job["payload"]["watch_id"], connector=self.connector, now=now)
 
     def _poll_federal_register(self, job: dict, *, now=None) -> dict:
         feed_id = job["payload"]["feed_id"]
@@ -171,9 +182,11 @@ class Worker:
         existing = self.repository.find_document_by_url(job["case_id"], payload["url"])
         if existing is not None:
             if existing["status"] == "processed":
-                return {"outcome": "reused", "document_id": existing["id"]}
+                result = {"outcome": "reused", "document_id": existing["id"]}
+                return self._enqueue_thread_watch_recheck(job, existing["id"], result)
             self.extractor.extract_document(existing["id"])
-            return {"outcome": "resumed", "document_id": existing["id"]}
+            result = {"outcome": "resumed", "document_id": existing["id"]}
+            return self._enqueue_thread_watch_recheck(job, existing["id"], result)
         acquired = self.intake.ingest_url(
             case_id=job["case_id"],
             source_id=job["source_id"],
@@ -188,13 +201,16 @@ class Worker:
             "document_id": acquired.document_id,
             "asset_sha256": acquired.asset_sha256,
         }
+        return self._enqueue_thread_watch_recheck(job, acquired.document_id, result)
+
+    def _enqueue_thread_watch_recheck(self, job: dict, document_id: str, result: dict) -> dict:
         if self.thread_watches is not None and self.thread_watches.has_enabled_watches(job["case_id"]):
             follow_up = self.queue.enqueue(
                 kind="recheck_thread_watches",
                 case_id=job["case_id"],
                 source_id=job["source_id"],
-                idempotency_key=f"thread-watch:{job['case_id']}:{acquired.document_id}",
-                payload={"document_id": acquired.document_id},
+                idempotency_key=f"thread-watch:{job['case_id']}:{document_id}",
+                payload={"document_id": document_id},
                 priority=5,
                 max_attempts=3,
             )
@@ -276,6 +292,7 @@ def build_worker(settings) -> Worker:
     repository = Repository(database, base_url=settings.base_url)
     queue = JobQueue(database)
     thread_watches = ThreadWatchService(database, repository)
+    scouts = CollectionScoutService(database, repository)
     ocr_profile = OcrProfile(
         language=settings.ocr_language,
         timeout_seconds=settings.ocr_timeout_seconds,
@@ -292,6 +309,7 @@ def build_worker(settings) -> Worker:
         ocr_runner=OcrRunner(ocr_profile),
         ocr_artifact_store=OcrArtifactStore(settings.derived_dir),
         thread_watches=thread_watches,
+        scouts=scouts,
         raw_dir=settings.raw_dir,
         worker_id=worker_id,
         lease_seconds=settings.job_lease_seconds,

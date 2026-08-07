@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
+from sourcery.compounds import CaseCompoundsService
 from sourcery.config import get_settings
 from sourcery.corkboard import CorkboardService
 from sourcery.corkboard_routes import create_corkboard_router
@@ -35,14 +36,22 @@ def _highlight(text: str, query: str | None) -> Markup:
     return Markup("".join(parts))
 
 
-def create_app(repository, *, raw_dir, corkboard_service=None, operations=None, ocr_profile=None):
+def create_app(
+    repository,
+    *,
+    raw_dir,
+    corkboard_service=None,
+    compounds_service=None,
+    operations=None,
+    ocr_profile=None,
+):
     application = FastAPI(title="Sourcery", version="0.1.0")
     raw_root = Path(raw_dir).resolve()
     templates = Jinja2Templates(directory=PACKAGE_DIR / "templates")
     librarian = Librarian(repository, operations=operations, ocr_profile=ocr_profile)
     application.mount("/static", StaticFiles(directory=PACKAGE_DIR / "static"), name="static")
     if corkboard_service is not None:
-        application.include_router(create_corkboard_router(corkboard_service))
+        application.include_router(create_corkboard_router(corkboard_service, compounds_service=compounds_service))
 
     @application.get("/healthz")
     def healthz():
@@ -109,6 +118,7 @@ def create_app(repository, *, raw_dir, corkboard_service=None, operations=None, 
 _settings = get_settings()
 _database = Database(_settings.database_url)
 _repository = Repository(_database, base_url=_settings.base_url)
+_compounds = CaseCompoundsService(_database, _repository, findings_dir=_settings.findings_dir)
 _ocr_profile = OcrProfile(
     language=_settings.ocr_language,
     timeout_seconds=_settings.ocr_timeout_seconds,
@@ -119,6 +129,7 @@ app = create_app(
     _repository,
     raw_dir=_settings.raw_dir,
     corkboard_service=CorkboardService(_database, _repository),
+    compounds_service=_compounds,
     operations=JobQueue(_database),
     ocr_profile=_ocr_profile,
 )

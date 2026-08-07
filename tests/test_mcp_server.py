@@ -16,7 +16,12 @@ def test_case_pulse_is_registered_as_a_librarian_read_tool():
 def test_thread_watch_tools_preserve_the_review_boundary():
     tools = mcp._tool_manager._tools
 
-    assert {"watch_edge", "get_thread_watch", "list_findings_needing_recheck"}.issubset(tools)
+    assert {
+        "watch_edge",
+        "get_thread_watch",
+        "set_thread_watch_enabled",
+        "list_findings_needing_recheck",
+    }.issubset(tools)
     assert "candidate receipts" in tools["watch_edge"].description
     assert "never changes canonical Markdown" in tools["list_findings_needing_recheck"].description
 

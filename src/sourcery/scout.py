@@ -7,9 +7,15 @@ acquire documents.
 
 import hashlib
 import json
+import re
 from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
+
+from sqlalchemy import select
+
+from sourcery.ids import new_id
+from sourcery.models import Case, CollectionProposal, Source, SourceFeed, SourceScoutWatch, utcnow
 
 
 FEDERAL_REGISTER_API_HOST = "www.federalregister.gov"
@@ -281,3 +287,168 @@ def build_collection_proposal(
         "feed_spec": proposal_spec["feed"],
         "discovery_receipt": receipt,
     }
+
+
+def validate_collection_specs(*, case_spec: dict, source_spec: dict, feed_spec: dict) -> dict:
+    """Revalidate immutable proposal specs immediately before materialization."""
+    return {
+        "case": _validate_case_spec(case_spec),
+        "source": _validate_source_spec(source_spec),
+        "feed": _validate_feed_spec(feed_spec, require_interval=True),
+    }
+
+
+def _utc(value=None):
+    return value or utcnow()
+
+
+def _watch_dict(watch: SourceScoutWatch, *, created: bool = False) -> dict:
+    return {
+        "watch_id": watch.id, "name": watch.name, "connector": watch.connector,
+        "configuration": watch.configuration, "fingerprint": watch.fingerprint,
+        "enabled": watch.enabled, "poll_interval_seconds": watch.poll_interval_seconds,
+        "next_poll_at": watch.next_poll_at.isoformat(),
+        "last_polled_at": watch.last_polled_at.isoformat() if watch.last_polled_at else None,
+        "last_succeeded_at": watch.last_succeeded_at.isoformat() if watch.last_succeeded_at else None,
+        "last_error": watch.last_error, "created": created,
+    }
+
+
+def _proposal_dict(proposal: CollectionProposal, *, created: bool = False) -> dict:
+    return {
+        "proposal_id": proposal.id, "watch_id": proposal.watch_id, "connector": proposal.connector,
+        "fingerprint": proposal.fingerprint, "state": proposal.state,
+        "case_spec": proposal.case_spec, "source_spec": proposal.source_spec, "feed_spec": proposal.feed_spec,
+        "rationale": proposal.rationale, "discovery_receipt": proposal.discovery_receipt,
+        "reviewer": proposal.reviewer, "decision_note": proposal.decision_note,
+        "decided_at": proposal.decided_at.isoformat() if proposal.decided_at else None,
+        "case_id": proposal.case_id, "created": created,
+    }
+
+
+class CollectionScoutService:
+    """Persist metadata-only Scout watches and human-gated collection proposals."""
+
+    def __init__(self, database, repository):
+        self.database, self.repository = database, repository
+
+    def configure_watch(self, path, *, now=None) -> dict:
+        watch = load_scout_watch(path)
+        fingerprint = scout_watch_fingerprint(watch)
+        configured_at = _utc(now)
+        with self.database.session() as session:
+            existing = session.scalar(select(SourceScoutWatch).where(SourceScoutWatch.fingerprint == fingerprint))
+            if existing is not None:
+                return _watch_dict(existing)
+            row = SourceScoutWatch(
+                id=new_id("scoutwatch"), name=watch["watch"]["name"], connector=watch["watch"]["connector"],
+                configuration=watch, fingerprint=fingerprint, enabled=True,
+                poll_interval_seconds=watch["watch"]["poll_interval_seconds"], next_poll_at=configured_at,
+                created_at=configured_at, updated_at=configured_at,
+            )
+            session.add(row); session.flush()
+            return _watch_dict(row, created=True)
+
+    def get_watch(self, watch_id: str) -> dict | None:
+        with self.database.session() as session:
+            row = session.get(SourceScoutWatch, watch_id)
+            return _watch_dict(row) if row else None
+
+    def list_watches(self, *, limit=50) -> list[dict]:
+        with self.database.session() as session:
+            rows = session.scalars(select(SourceScoutWatch).order_by(SourceScoutWatch.created_at.desc()).limit(min(max(limit, 1), 50))).all()
+            return [_watch_dict(row) for row in rows]
+
+    def run_federal_register_watch(self, watch_id: str, *, connector, now=None) -> dict:
+        watch = self.get_watch(watch_id)
+        if watch is None:
+            raise KeyError(f"Unknown Scout watch: {watch_id}")
+        if watch["connector"] != "federal_register":
+            raise ValueError("Unsupported Scout connector")
+        try:
+            batch = connector.discover(watch["configuration"]["watch"])
+            proposal = build_collection_proposal(
+                watch["configuration"], reported_count=batch.reported_count,
+                request_urls=list(batch.request_urls), documents=list(batch.documents), observed_at=_utc(now),
+            )
+            recorded = self.record_proposal(watch_id, proposal, now=now)
+        except Exception as error:
+            self.record_watch_poll(watch_id, error=str(error), now=now)
+            raise
+        self.record_watch_poll(watch_id, now=now)
+        return {"watch_id": watch_id, "proposal": recorded, "reported_documents": batch.reported_count,
+                "discovered_documents": len(batch.documents), "request_urls": list(batch.request_urls)}
+
+    def record_proposal(self, watch_id: str, proposal: dict, *, now=None) -> dict:
+        created_at = _utc(now)
+        with self.database.session() as session:
+            existing = session.scalar(select(CollectionProposal).where(CollectionProposal.fingerprint == proposal["proposal_fingerprint"]))
+            if existing is not None:
+                return _proposal_dict(existing)
+            row = CollectionProposal(
+                id=new_id("collectionproposal"), watch_id=watch_id, connector="federal_register",
+                fingerprint=proposal["proposal_fingerprint"], case_spec=proposal["case_spec"],
+                source_spec=proposal["source_spec"], feed_spec=proposal["feed_spec"],
+                rationale=proposal["rationale"], discovery_receipt=proposal["discovery_receipt"], state="pending",
+                created_at=created_at, updated_at=created_at,
+            )
+            session.add(row); session.flush()
+            return _proposal_dict(row, created=True)
+
+    def record_watch_poll(self, watch_id: str, *, error=None, now=None) -> dict:
+        polled_at = _utc(now)
+        with self.database.session() as session:
+            row = session.get(SourceScoutWatch, watch_id)
+            if row is None: raise KeyError(f"Unknown Scout watch: {watch_id}")
+            row.last_polled_at = polled_at; row.last_error = error[:8000] if error else None
+            if error is None: row.last_succeeded_at = polled_at
+            row.updated_at = polled_at; session.flush()
+            return _watch_dict(row)
+
+    def list_proposals(self, *, state=None, limit=50) -> list[dict]:
+        with self.database.session() as session:
+            stmt = select(CollectionProposal)
+            if state is not None:
+                if state not in {"pending", "accepted", "rejected"}: raise ValueError("Unsupported proposal state")
+                stmt = stmt.where(CollectionProposal.state == state)
+            rows = session.scalars(stmt.order_by(CollectionProposal.created_at.desc()).limit(min(max(limit, 1), 50))).all()
+            return [_proposal_dict(row) for row in rows]
+
+    def get_proposal(self, proposal_id: str) -> dict | None:
+        with self.database.session() as session:
+            row = session.get(CollectionProposal, proposal_id)
+            return _proposal_dict(row) if row else None
+
+    def decide_proposal(self, *, proposal_id: str, outcome: str, reviewer: str, decision_note: str, now=None) -> dict:
+        if outcome not in {"accepted", "rejected"}: raise ValueError("Unsupported proposal decision")
+        reviewer, decision_note = reviewer.strip(), decision_note.strip()
+        if not reviewer or not decision_note: raise ValueError("Reviewer and decision note are required")
+        decided_at = _utc(now)
+        with self.database.session() as session:
+            proposal = session.scalar(select(CollectionProposal).where(CollectionProposal.id == proposal_id).with_for_update())
+            if proposal is None: raise ValueError(f"Unknown collection proposal: {proposal_id}")
+            if proposal.state != "pending":
+                if proposal.state == outcome and proposal.reviewer == reviewer and proposal.decision_note == decision_note:
+                    return _proposal_dict(proposal)
+                raise ValueError("Collection proposal already has a terminal decision")
+            proposal.reviewer, proposal.decision_note, proposal.decided_at = reviewer, decision_note, decided_at
+            if outcome == "rejected":
+                proposal.state = "rejected"; proposal.updated_at = decided_at; session.flush(); return _proposal_dict(proposal)
+            specs = validate_collection_specs(case_spec=proposal.case_spec, source_spec=proposal.source_spec, feed_spec=proposal.feed_spec)
+            slug = re.sub(r"[^a-z0-9]+", "-", specs["case"]["name"].lower()).strip("-")
+            case = session.scalar(select(Case).where(Case.slug == slug).with_for_update())
+            if case is None:
+                case = Case(id=new_id("case"), slug=slug, **specs["case"]); session.add(case); session.flush()
+            source = session.scalar(select(Source).where(Source.case_id == case.id, Source.source_page_url == specs["source"]["source_page_url"]).with_for_update())
+            if source is None:
+                source = Source(id=new_id("src"), case_id=case.id, **specs["source"]); session.add(source); session.flush()
+            feed = session.scalar(select(SourceFeed).where(SourceFeed.source_id == source.id).with_for_update())
+            configuration = {key: value for key, value in specs["feed"].items() if key not in {"connector", "poll_interval_seconds"}}
+            if feed is None:
+                feed = SourceFeed(id=new_id("feed"), source_id=source.id, connector="federal_register", configuration=configuration,
+                                  enabled=True, poll_interval_seconds=specs["feed"]["poll_interval_seconds"], next_poll_at=decided_at,
+                                  created_at=decided_at, updated_at=decided_at); session.add(feed)
+            elif (feed.connector, feed.configuration, feed.poll_interval_seconds) != ("federal_register", configuration, specs["feed"]["poll_interval_seconds"]):
+                raise ValueError("Existing feed configuration differs; approved source scope cannot change implicitly")
+            proposal.state, proposal.case_id, proposal.updated_at = "accepted", case.id, decided_at
+            session.flush(); return _proposal_dict(proposal)

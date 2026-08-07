@@ -3,6 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from sourcery.compounds import StaleFindingRecheckError
 from sourcery.edge_review import StaleProposalError
 
 
@@ -41,17 +42,23 @@ class DecisionRequest(BaseModel):
     inference: str | None = Field(default=None, max_length=4000)
 
 
+class FindingRecheckDecisionRequest(BaseModel):
+    outcome: Literal["accepted", "rejected"]
+    reviewer: str = Field(min_length=1, max_length=200)
+    decision_note: str = Field(min_length=1, max_length=2000)
+
+
 def _call(operation):
     try:
         return operation()
-    except StaleProposalError as error:
+    except (StaleProposalError, StaleFindingRecheckError) as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except ValueError as error:
         status = 404 if str(error).startswith("Unknown") else 400
         raise HTTPException(status_code=status, detail=str(error)) from error
 
 
-def create_corkboard_router(service):
+def create_corkboard_router(service, *, compounds_service=None):
     router = APIRouter(prefix="/api")
 
     @router.get("/cases/{case_id}/corkboards")
@@ -121,5 +128,20 @@ def create_corkboard_router(service):
                 **request.model_dump(),
             )
         )
+
+    if compounds_service is not None:
+        @router.post("/findings/{finding_id}/rechecks/{proposal_id}/decisions")
+        def decide_finding_recheck(
+            finding_id: str,
+            proposal_id: str,
+            request: FindingRecheckDecisionRequest,
+        ):
+            return _call(
+                lambda: compounds_service.decide_finding_recheck(
+                    finding_id=finding_id,
+                    proposal_id=proposal_id,
+                    **request.model_dump(),
+                )
+            )
 
     return router

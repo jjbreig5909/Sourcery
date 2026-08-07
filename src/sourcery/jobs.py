@@ -5,7 +5,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from sourcery.ids import new_id
-from sourcery.models import Capture, Case, Document, Job, Page, Source, SourceFeed
+from sourcery.models import Capture, Case, Document, Job, Page, Source, SourceFeed, SourceScoutWatch
 
 
 class LeaseLost(RuntimeError):
@@ -234,6 +234,35 @@ class JobQueue:
                 while feed.next_poll_at <= scheduled_at:
                     feed.next_poll_at += timedelta(seconds=feed.poll_interval_seconds)
                 feed.updated_at = scheduled_at
+        return created
+
+    def schedule_due_scout_watches(self, *, now: datetime | None = None) -> int:
+        scheduled_at = _utc(now)
+        created = 0
+        with self.database.session() as session:
+            rows = session.scalars(
+                select(SourceScoutWatch)
+                .where(SourceScoutWatch.enabled.is_(True), SourceScoutWatch.next_poll_at <= scheduled_at)
+                .order_by(SourceScoutWatch.next_poll_at, SourceScoutWatch.id)
+                .with_for_update(skip_locked=True)
+            ).all()
+            for watch in rows:
+                slot = watch.next_poll_at
+                inserted_id = session.scalar(
+                    insert(Job)
+                    .values(
+                        id=new_id("job"), case_id=None, source_id=None, kind=f"scout_{watch.connector}",
+                        idempotency_key=f"scout:{watch.id}:{slot.astimezone(timezone.utc).isoformat()}",
+                        payload={"watch_id": watch.id}, priority=110, max_attempts=4,
+                        available_at=scheduled_at, created_at=scheduled_at, updated_at=scheduled_at,
+                    )
+                    .on_conflict_do_nothing(index_elements=[Job.idempotency_key])
+                    .returning(Job.id)
+                )
+                created += int(inserted_id is not None)
+                while watch.next_poll_at <= scheduled_at:
+                    watch.next_poll_at += timedelta(seconds=watch.poll_interval_seconds)
+                watch.updated_at = scheduled_at
         return created
 
     def enqueue_many(self, jobs: list[dict], *, now: datetime | None = None) -> int:

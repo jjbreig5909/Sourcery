@@ -16,6 +16,7 @@ from sourcery.manifests import load_manifest
 from sourcery.ocr import OcrProfile
 from sourcery.repository import Repository
 from sourcery.worker import build_worker
+from sourcery.scout import CollectionScoutService
 
 
 def ingest_manifest(path, *, repository, intake, extractor):
@@ -77,6 +78,13 @@ def _parser():
     ingest.add_argument("path", type=Path)
     feed = commands.add_parser("configure-feed", help="Configure one checked-in approved source feed")
     feed.add_argument("path", type=Path)
+    scout = commands.add_parser("configure-scout-watch", help="Configure one metadata-only source Scout watch")
+    scout.add_argument("path", type=Path)
+    decision = commands.add_parser("decide-collection-proposal", help="Explicitly accept or reject one Scout proposal")
+    decision.add_argument("proposal_id")
+    decision.add_argument("--outcome", required=True, choices=("accepted", "rejected"))
+    decision.add_argument("--reviewer", required=True)
+    decision.add_argument("--note", required=True)
     worker = commands.add_parser("worker", help="Run the durable Docarr/Papermill worker")
     worker.add_argument("--once", action="store_true", help="Process at most one ready job")
     search = commands.add_parser("search", help="Search one Case")
@@ -111,6 +119,12 @@ def main():
         result = ingest_manifest(args.path, repository=repository, intake=intake, extractor=extractor)
     elif args.command == "configure-feed":
         result = configure_feed(args.path, repository=repository, queue=JobQueue(repository.database))
+    elif args.command == "configure-scout-watch":
+        result = CollectionScoutService(repository.database, repository).configure_watch(args.path)
+    elif args.command == "decide-collection-proposal":
+        result = CollectionScoutService(repository.database, repository).decide_proposal(
+            proposal_id=args.proposal_id, outcome=args.outcome, reviewer=args.reviewer, decision_note=args.note,
+        )
     elif args.command == "worker":
         worker = build_worker(_settings)
         if not args.once:

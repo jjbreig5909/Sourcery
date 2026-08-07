@@ -108,6 +108,31 @@ def test_thread_watch_enforces_one_stable_configuration_and_boundary(database):
             result_limit=1,
         )
 
+    disabled = service.set_thread_watch_enabled(corkboard_id=board["id"], edge_id=edge["id"], enabled=False)
+    assert disabled["enabled"] is False
+    assert service.has_enabled_thread_watches(_case["id"]) is False
+    enabled = service.set_thread_watch_enabled(corkboard_id=board["id"], edge_id=edge["id"], enabled=True)
+    assert enabled["enabled"] is True
+
+
+def test_thread_watch_records_a_bounded_failure_receipt(database):
+    repository, service, case, board, edge, _page_id, _other_page_id = _watch_fixture(database)
+    service.watch_edge(
+        corkboard_id=board["id"],
+        edge_id=edge["id"],
+        description="Record a durable receipt if bounded retrieval fails.",
+        queries=["bottlenecks"],
+        result_limit=5,
+    )
+    repository.search_document = lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("temporary query failure"))
+
+    result = service.run_thread_watches_for_document(case_id=case["id"], document_id="doc_corkboard")
+
+    run = result["watch_runs"][0]
+    assert run["outcome"] == "failed"
+    assert run["failure"] == {"error_type": "RuntimeError", "message": "temporary query failure"}
+    assert run["results"] == []
+
 
 def test_finding_recheck_is_read_only_and_limited_to_later_candidate_runs(database):
     repository, service, case, board, edge, _page_id, _other_page_id = _watch_fixture(database)
@@ -141,7 +166,7 @@ def test_finding_recheck_is_read_only_and_limited_to_later_candidate_runs(databa
     rechecks = service.list_findings_needing_recheck(case["id"])
 
     assert rechecks["findings"][0]["id"] == "finding_watch_fixture"
-    assert rechecks["findings"][0]["candidate_runs"]
-    assert "no Finding has been changed automatically" in rechecks["recheck_scope"]
+    assert rechecks["candidate_runs"]
+    assert "does not assert" in rechecks["recheck_scope"]
     with database.session() as session:
         assert session.get(Finding, "finding_watch_fixture").current_assessment == "Initial assessment."

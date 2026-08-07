@@ -255,7 +255,7 @@ def test_blank_database_upgrades_to_head_and_enables_pg_trgm(blank_database):
             )
         )
 
-    assert revision == "0007_selective_ocr"
+    assert revision == "0010_collection_scout"
     assert extension_exists is True
     assert trigram_index_exists is True
 

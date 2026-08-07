@@ -41,6 +41,7 @@ def _run_dict(run):
         "document_id": run.document_id,
         "results": list(run.results),
         "result_page_ids": list(run.result_page_ids),
+        "failure": dict(run.failure),
         "outcome": run.outcome,
         "created_at": _timestamp(run.created_at),
     }
@@ -73,22 +74,49 @@ class ThreadWatchService:
                 raise ValueError(f"Unknown edge: {edge_id}")
             if edge.corkboard_id != board.id:
                 raise ValueError("Edge does not belong to the Corkboard")
-            existing = session.scalar(select(ThreadWatch).where(ThreadWatch.edge_id == edge.id))
-            if existing is not None:
-                expected = (description, queries, result_limit, True)
-                observed = (existing.description, existing.queries, existing.result_limit, existing.enabled)
-                if observed != expected:
-                    raise ValueError("Existing Thread Watch configuration differs; replace it through a reviewed change")
-                return _watch_dict(existing)
-            watch = ThreadWatch(
-                id=new_id("watch"),
-                edge_id=edge.id,
-                description=description,
-                queries=queries,
-                result_limit=result_limit,
-                enabled=True,
+            now = utcnow()
+            inserted_id = session.scalar(
+                insert(ThreadWatch)
+                .values(
+                    id=new_id("watch"),
+                    edge_id=edge.id,
+                    description=description,
+                    queries=queries,
+                    result_limit=result_limit,
+                    enabled=True,
+                    created_at=now,
+                    updated_at=now,
+                )
+                .on_conflict_do_nothing(index_elements=[ThreadWatch.edge_id])
+                .returning(ThreadWatch.id)
             )
-            session.add(watch)
+            watch = session.get(ThreadWatch, inserted_id) if inserted_id else session.scalar(
+                select(ThreadWatch).where(ThreadWatch.edge_id == edge.id)
+            )
+            expected = (description, queries, result_limit, True)
+            observed = (watch.description, watch.queries, watch.result_limit, watch.enabled)
+            if observed != expected:
+                raise ValueError("Existing Thread Watch configuration differs; replace it through a reviewed change")
+            session.flush()
+            return _watch_dict(watch)
+
+    def set_enabled(self, *, corkboard_id, edge_id, enabled):
+        if not isinstance(enabled, bool):
+            raise ValueError("Thread Watch enabled state must be true or false")
+        with self.database.session() as session:
+            board = session.get(Corkboard, corkboard_id)
+            edge = session.get(CorkboardEdge, edge_id)
+            if board is None:
+                raise ValueError(f"Unknown Corkboard: {corkboard_id}")
+            if edge is None:
+                raise ValueError(f"Unknown edge: {edge_id}")
+            if edge.corkboard_id != board.id:
+                raise ValueError("Edge does not belong to the Corkboard")
+            watch = session.scalar(select(ThreadWatch).where(ThreadWatch.edge_id == edge.id).with_for_update())
+            if watch is None:
+                raise ValueError(f"Unknown Thread Watch for edge: {edge_id}")
+            watch.enabled = enabled
+            watch.updated_at = utcnow()
             session.flush()
             return _watch_dict(watch)
 
@@ -149,34 +177,41 @@ class ThreadWatchService:
     def _run_watch(self, watch, *, case_id, document_id):
         results = []
         page_ids = set()
-        for query in watch["queries"]:
-            remaining = watch["result_limit"] - len(results)
-            if remaining <= 0:
-                break
-            for result in self.repository.search_document(
-                case_id=case_id,
-                document_id=document_id,
-                query=query,
-                limit=remaining,
-            ):
-                page_id = result["page_id"]
-                if page_id in page_ids:
-                    continue
-                page_ids.add(page_id)
-                results.append({
-                    "query": query,
-                    "passage_id": result["passage_id"],
-                    "page_id": page_id,
-                    "document_title": result["document_title"],
-                    "page_number": result["page_number"],
-                    "source_label": result["source_label"],
-                    "excerpt": result["text"],
-                    "lightbox_url": result["lightbox_url"],
-                    "match_reason": result["match_reason"],
-                })
-                if len(results) >= watch["result_limit"]:
+        failure = {}
+        try:
+            for query in watch["queries"]:
+                remaining = watch["result_limit"] - len(results)
+                if remaining <= 0:
                     break
-        outcome = "candidate_evidence" if results else "no_new_evidence"
+                for result in self.repository.search_document(
+                    case_id=case_id,
+                    document_id=document_id,
+                    query=query,
+                    limit=remaining,
+                ):
+                    page_id = result["page_id"]
+                    if page_id in page_ids:
+                        continue
+                    page_ids.add(page_id)
+                    results.append({
+                        "query": query,
+                        "passage_id": result["passage_id"],
+                        "page_id": page_id,
+                        "document_title": result["document_title"],
+                        "page_number": result["page_number"],
+                        "source_label": result["source_label"],
+                        "excerpt": result["text"],
+                        "lightbox_url": result["lightbox_url"],
+                        "match_reason": result["match_reason"],
+                    })
+                    if len(results) >= watch["result_limit"]:
+                        break
+        except Exception as error:
+            failure = {
+                "error_type": type(error).__name__[:120],
+                "message": " ".join(str(error).split())[:500] or "Thread Watch search failed",
+            }
+        outcome = "failed" if failure else ("candidate_evidence" if results else "no_new_evidence")
         created_at = utcnow()
         with self.database.session() as session:
             inserted_id = session.scalar(
@@ -187,6 +222,7 @@ class ThreadWatchService:
                     document_id=document_id,
                     results=results,
                     result_page_ids=[item["page_id"] for item in results],
+                    failure=failure,
                     outcome=outcome,
                     created_at=created_at,
                 )
@@ -227,8 +263,8 @@ class ThreadWatchService:
             ).all()
             return {
                 "recheck_scope": (
-                    "Candidate evidence matched a watched edge in this Case; "
-                    "no Finding has been changed automatically."
+                    "Case Findings and later watched-edge candidates are listed separately; "
+                    "the receipt does not assert that any candidate changes any Finding."
                 ),
                 "findings": [
                     {
@@ -236,11 +272,8 @@ class ThreadWatchService:
                         "title": finding.title,
                         "path": finding.path,
                         "updated_at": _timestamp(finding.updated_at),
-                        "candidate_runs": [
-                            _run_dict(run) for run in candidate_runs
-                            if run.created_at > finding.updated_at
-                        ],
                     }
                     for finding in findings
                 ],
+                "candidate_runs": [_run_dict(run) for run in candidate_runs],
             }

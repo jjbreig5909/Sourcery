@@ -1,5 +1,6 @@
 from datetime import date, datetime, timezone
 
+import pytest
 from sqlalchemy import select
 
 from sourcery.federal_register import DiscoveryBatch
@@ -283,6 +284,34 @@ def test_new_ingest_enqueues_one_low_priority_thread_watch_recheck_without_touch
     assert follow_ups[0].priority == 5
     assert follow_ups[0].payload == {"document_id": "doc_new"}
     assert watches.calls == [("has_enabled", case["id"]), ("has_enabled", case["id"])]
+
+
+@pytest.mark.parametrize("status, outcome, extracts", [("processed", "reused", []), ("acquired", "resumed", ["doc_existing"])])
+def test_existing_document_retry_idempotently_repairs_a_missing_thread_watch_recheck(
+    database, status, outcome, extracts
+):
+    queue = JobQueue(database)
+    case, source = _case_source(Repository(database))
+    watches = FakeThreadWatches()
+    extractor = FakeExtractor()
+    repository = FakeRepository(existing={"id": "doc_existing", "status": status})
+    worker = _worker(queue, repository, FakeIntake(), extractor, thread_watches=watches)
+    job = {
+        "case_id": case["id"],
+        "source_id": source["id"],
+        "payload": {"url": "https://www.govinfo.gov/existing.pdf"},
+    }
+
+    first = worker._ingest_pdf(job)
+    second = worker._ingest_pdf(job)
+    with database.session() as session:
+        follow_ups = session.scalars(select(Job).where(Job.kind == "recheck_thread_watches")).all()
+
+    assert first["outcome"] == outcome
+    assert first["thread_watch_job_created"] is True
+    assert second["thread_watch_job_created"] is False
+    assert len(follow_ups) == 1
+    assert extractor.documents == extracts * 2
 
 
 def test_thread_watch_recheck_job_dispatches_through_the_existing_lease_queue(database):
