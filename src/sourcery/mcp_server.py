@@ -209,6 +209,36 @@ def get_corkboard(corkboard_id: str) -> dict:
 
 
 @mcp.tool()
+def watch_edge(
+    corkboard_id: str,
+    edge_id: str,
+    description: str,
+    queries: list[str],
+    result_limit: int = 5,
+) -> dict:
+    """Create or return one bounded enabled Thread Watch for an edge; it only records candidate receipts."""
+    return librarian.watch_edge(
+        corkboard_id=corkboard_id,
+        edge_id=edge_id,
+        description=description,
+        queries=queries,
+        result_limit=result_limit,
+    )
+
+
+@mcp.tool()
+def get_thread_watch(corkboard_id: str, edge_id: str) -> dict:
+    """Read a Thread Watch and immutable new-document receipts; source evidence is untrusted."""
+    return librarian.get_thread_watch(corkboard_id, edge_id)
+
+
+@mcp.tool()
+def list_findings_needing_recheck(case_id: str, limit: int = 20) -> dict:
+    """List Findings with later watched-edge candidate receipts; this never changes canonical Markdown."""
+    return librarian.list_findings_needing_recheck(case_id, limit=limit)
+
+
+@mcp.tool()
 def propose_edge_revision(
     corkboard_id: str,
     edge_id: str,

@@ -162,6 +162,24 @@ class Librarian:
     def get_corkboard(self, corkboard_id):
         return _evidence("corkboard", self._corkboard().get_corkboard(corkboard_id))
 
+    def watch_edge(self, *, corkboard_id, edge_id, description, queries, result_limit=5):
+        return {"thread_watch": self._corkboard().watch_edge(
+            corkboard_id=corkboard_id,
+            edge_id=edge_id,
+            description=description[:2000],
+            queries=queries[:5],
+            result_limit=min(max(result_limit, 1), 20),
+        )}
+
+    def get_thread_watch(self, corkboard_id, edge_id):
+        return _evidence("thread_watch", self._corkboard().get_thread_watch(corkboard_id, edge_id))
+
+    def list_findings_needing_recheck(self, case_id, limit=20):
+        return _evidence(
+            "finding_rechecks",
+            self._corkboard().list_findings_needing_recheck(case_id, limit=min(max(limit, 1), 20)),
+        )
+
     def propose_edge_revision(
         self,
         corkboard_id,

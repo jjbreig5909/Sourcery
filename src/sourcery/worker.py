@@ -14,9 +14,10 @@ from sourcery.jobs import JobQueue, LeaseLost
 from sourcery.ocr import OcrEngineError, OcrProfile, OcrRunner
 from sourcery.ocr_artifacts import OcrArtifactIntegrityError, OcrArtifactStore
 from sourcery.repository import Repository
+from sourcery.thread_watch import ThreadWatchService
 
 
-SUPPORTED_JOB_KINDS = ("poll_federal_register", "ingest_pdf", "ocr_page")
+SUPPORTED_JOB_KINDS = ("poll_federal_register", "ingest_pdf", "ocr_page", "recheck_thread_watches")
 
 
 class OcrAttemptFailure(RuntimeError):
@@ -56,6 +57,7 @@ class Worker:
         connector,
         ocr_runner=None,
         ocr_artifact_store=None,
+        thread_watches=None,
         raw_dir=None,
         worker_id: str,
         lease_seconds: int,
@@ -68,6 +70,7 @@ class Worker:
         self.connector = connector
         self.ocr_runner = ocr_runner
         self.ocr_artifact_store = ocr_artifact_store
+        self.thread_watches = thread_watches
         self.raw_dir = Path(raw_dir) if raw_dir is not None else None
         self.worker_id = worker_id
         self.lease_seconds = lease_seconds
@@ -128,6 +131,8 @@ class Worker:
             return self._ingest_pdf(job)
         if job["kind"] == "ocr_page":
             return self._ocr_page(job)
+        if job["kind"] == "recheck_thread_watches":
+            return self._recheck_thread_watches(job)
         raise ValueError(f"Unsupported job kind: {job['kind']}")
 
     def _poll_federal_register(self, job: dict, *, now=None) -> dict:
@@ -178,11 +183,32 @@ class Worker:
             referrer=payload.get("referrer"),
         )
         self.extractor.extract_document(acquired.document_id)
-        return {
+        result = {
             "outcome": "ingested",
             "document_id": acquired.document_id,
             "asset_sha256": acquired.asset_sha256,
         }
+        if self.thread_watches is not None and self.thread_watches.has_enabled_watches(job["case_id"]):
+            follow_up = self.queue.enqueue(
+                kind="recheck_thread_watches",
+                case_id=job["case_id"],
+                source_id=job["source_id"],
+                idempotency_key=f"thread-watch:{job['case_id']}:{acquired.document_id}",
+                payload={"document_id": acquired.document_id},
+                priority=5,
+                max_attempts=3,
+            )
+            result["thread_watch_job_id"] = follow_up["id"]
+            result["thread_watch_job_created"] = follow_up["created"]
+        return result
+
+    def _recheck_thread_watches(self, job: dict) -> dict:
+        if self.thread_watches is None:
+            raise RuntimeError("Thread Watch service is not configured")
+        return self.thread_watches.run_thread_watches_for_document(
+            case_id=job["case_id"],
+            document_id=job["payload"]["document_id"],
+        )
 
     def _ocr_page(self, job: dict) -> dict:
         if self.ocr_runner is None or self.ocr_artifact_store is None or self.raw_dir is None:
@@ -249,6 +275,7 @@ def build_worker(settings) -> Worker:
     database = Database(settings.database_url)
     repository = Repository(database, base_url=settings.base_url)
     queue = JobQueue(database)
+    thread_watches = ThreadWatchService(database, repository)
     ocr_profile = OcrProfile(
         language=settings.ocr_language,
         timeout_seconds=settings.ocr_timeout_seconds,
@@ -264,6 +291,7 @@ def build_worker(settings) -> Worker:
         connector=FederalRegisterConnector(),
         ocr_runner=OcrRunner(ocr_profile),
         ocr_artifact_store=OcrArtifactStore(settings.derived_dir),
+        thread_watches=thread_watches,
         raw_dir=settings.raw_dir,
         worker_id=worker_id,
         lease_seconds=settings.job_lease_seconds,

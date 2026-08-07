@@ -393,13 +393,49 @@ class ThreadPull(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     corkboard_id: Mapped[str] = mapped_column(ForeignKey("corkboards.id", ondelete="CASCADE"), index=True)
-    edge_id: Mapped[str] = mapped_column(ForeignKey("corkboard_edges.id", ondelete="CASCADE"), index=True)
+    edge_id: Mapped[str] = mapped_column(ForeignKey("corkboard_edges.id", ondelete="CASCADE"))
     question: Mapped[str] = mapped_column(Text, nullable=False)
     queries: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     result_limit: Mapped[int] = mapped_column(Integer, nullable=False)
     results: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     result_page_ids: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     status: Mapped[str] = mapped_column(String(40), default="completed", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ThreadWatch(Base):
+    __tablename__ = "thread_watches"
+    __table_args__ = (
+        UniqueConstraint("edge_id"),
+        CheckConstraint("result_limit BETWEEN 1 AND 20", name="ck_thread_watches_result_limit"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    edge_id: Mapped[str] = mapped_column(ForeignKey("corkboard_edges.id", ondelete="CASCADE"), index=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    queries: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    result_limit: Mapped[int] = mapped_column(Integer, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class ThreadWatchRun(Base):
+    __tablename__ = "thread_watch_runs"
+    __table_args__ = (
+        UniqueConstraint("watch_id", "document_id", name="uq_thread_watch_runs_watch_document"),
+        CheckConstraint(
+            "outcome IN ('no_new_evidence', 'candidate_evidence')",
+            name="ck_thread_watch_runs_outcome",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    watch_id: Mapped[str] = mapped_column(ForeignKey("thread_watches.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    results: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    result_page_ids: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    outcome: Mapped[str] = mapped_column(String(40), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
