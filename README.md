@@ -2,7 +2,7 @@
 
 Sources plus sorcery: a private, agent-first primary-source knowledge engine.
 
-The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder contains the proven M0/M1 evidence chain, M2A overnight spine, and the live M2B selective-OCR exact-page gate (August 7, 2026). Approved feeds and page-level OCR use PostgreSQL-leased work in the same resource-bounded worker; immutable intake, search, Lightbox, Findings, Corkboard, and edge review retain their existing contracts.
+The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder contains the proven M0/M1 evidence chain, M2A overnight spine, M2B selective OCR, M3 Case-compounding Thread Watch, and M4 approval-gated Scout (all live through August 7, 2026). Approved feeds, page-level OCR, document-scoped rechecks, and metadata-only scouting use PostgreSQL-leased work in the same resource-bounded worker; immutable intake, search, Lightbox, Findings, Corkboard, and human review retain their existing contracts.
 
 ## Current topology
 
@@ -20,7 +20,7 @@ scan page -----> CPU Tesseract ---------> derived OCR receipt
                     Findings Markdown (canonical; database is a search cache)
 ```
 
-There are two application process types from one image: `sourcery` serves FastAPI/MCP and `worker` runs Docarr/Papermill/OCR jobs. An isolated `postgres` is both system of record and durable job queue. Tesseract runs CPU-only in the worker, one page at a time; there is no Redis, Celery, Kafka, vector database, separate search/OCR service, or model dependency in M2B.
+There are two application process types from one image: `sourcery` serves FastAPI/MCP and `worker` runs Docarr/Papermill/OCR, Thread Watch, and Scout jobs. An isolated `postgres` is both system of record and durable job queue. Tesseract runs CPU-only in the worker, one page at a time; there is no Redis, Celery, Kafka, vector database, separate search/OCR/Scout service, or model dependency in the worker.
 
 ## Data boundaries
 
@@ -191,7 +191,7 @@ The suite covers the original evidence chain plus approved feed validation, curs
 
 ## Live Jefflix deployment
 
-The LAN-only Sourcery service is live at `http://192.168.0.136:8777` through the Compose Manager project `/boot/config/plugins/compose.manager/projects/Sourcery`. The M2B selective-OCR exact-page gate was proven on August 7, 2026; Runbook 05 holds the dated deployment, restart-recovery, and restore-validation receipts.
+The LAN-only Sourcery service is live at `http://192.168.0.136:8777` through the Compose Manager project `/boot/config/plugins/compose.manager/projects/Sourcery`. M2B selective OCR plus the M3 Thread Watch and M4 Scout gates were proven on August 7, 2026; Runbook 05 holds the dated deployment, review, exact-page, and restore receipts.
 
 | State | Live path |
 |---|---|
