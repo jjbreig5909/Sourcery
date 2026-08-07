@@ -13,6 +13,19 @@ def test_case_pulse_is_registered_as_a_librarian_read_tool():
     assert "bounded feed, job, failure" in tools["get_case_pulse"].description
 
 
+def test_thread_watch_tools_preserve_the_review_boundary():
+    tools = mcp._tool_manager._tools
+
+    assert {
+        "watch_edge",
+        "get_thread_watch",
+        "set_thread_watch_enabled",
+        "list_findings_needing_recheck",
+    }.issubset(tools)
+    assert "candidate receipts" in tools["watch_edge"].description
+    assert "never changes canonical Markdown" in tools["list_findings_needing_recheck"].description
+
+
 def test_reprocessing_is_the_only_bounded_ocr_write_tool():
     tools = mcp._tool_manager._tools
     request_reprocessing = getattr(server, "request_reprocessing", None)

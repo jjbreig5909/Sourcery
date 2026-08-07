@@ -1,5 +1,6 @@
 from datetime import date, datetime, timezone
 
+import pytest
 from sqlalchemy import select
 
 from sourcery.federal_register import DiscoveryBatch
@@ -98,7 +99,7 @@ class FakeExtractor:
             raise self.error
 
 
-def _worker(queue, repository, intake, extractor, connector=None):
+def _worker(queue, repository, intake, extractor, connector=None, thread_watches=None):
     return Worker(
         queue=queue,
         repository=repository,
@@ -107,6 +108,7 @@ def _worker(queue, repository, intake, extractor, connector=None):
         connector=connector or FakeConnector(),
         worker_id="worker-fixture",
         lease_seconds=300,
+        thread_watches=thread_watches,
     )
 
 
@@ -239,6 +241,98 @@ def test_ingest_job_acquires_unknown_url_with_discovery_provenance(database):
         "referrer": "https://www.federalregister.gov/documents/one",
     }]
     assert extractor.documents == ["doc_new"]
+
+
+class FakeThreadWatches:
+    def __init__(self, enabled=True):
+        self.enabled = enabled
+        self.calls = []
+
+    def has_enabled_watches(self, case_id):
+        self.calls.append(("has_enabled", case_id))
+        return self.enabled
+
+    def run_thread_watches_for_document(self, *, case_id, document_id):
+        self.calls.append(("run", case_id, document_id))
+        return {"document_id": document_id, "watch_runs": []}
+
+
+def test_new_ingest_enqueues_one_low_priority_thread_watch_recheck_without_touching_reuse(database):
+    queue = JobQueue(database)
+    case, source = _case_source(Repository(database))
+    watches = FakeThreadWatches()
+    worker = _worker(queue, FakeRepository(), FakeIntake(), FakeExtractor(), thread_watches=watches)
+    job = {
+        "case_id": case["id"],
+        "source_id": source["id"],
+        "payload": {
+            "title": "New evidence",
+            "url": "https://www.govinfo.gov/new.pdf",
+            "source_date": "2025-01-16",
+            "referrer": "https://www.federalregister.gov/documents/new",
+        },
+    }
+
+    first = worker._ingest_pdf(job)
+    retry = worker._ingest_pdf(job)
+    with database.session() as session:
+        follow_ups = session.scalars(select(Job).where(Job.kind == "recheck_thread_watches")).all()
+
+    assert first["thread_watch_job_created"] is True
+    assert retry["thread_watch_job_created"] is False
+    assert len(follow_ups) == 1
+    assert follow_ups[0].priority == 5
+    assert follow_ups[0].payload == {"document_id": "doc_new"}
+    assert watches.calls == [("has_enabled", case["id"]), ("has_enabled", case["id"])]
+
+
+@pytest.mark.parametrize("status, outcome, extracts", [("processed", "reused", []), ("acquired", "resumed", ["doc_existing"])])
+def test_existing_document_retry_idempotently_repairs_a_missing_thread_watch_recheck(
+    database, status, outcome, extracts
+):
+    queue = JobQueue(database)
+    case, source = _case_source(Repository(database))
+    watches = FakeThreadWatches()
+    extractor = FakeExtractor()
+    repository = FakeRepository(existing={"id": "doc_existing", "status": status})
+    worker = _worker(queue, repository, FakeIntake(), extractor, thread_watches=watches)
+    job = {
+        "case_id": case["id"],
+        "source_id": source["id"],
+        "payload": {"url": "https://www.govinfo.gov/existing.pdf"},
+    }
+
+    first = worker._ingest_pdf(job)
+    second = worker._ingest_pdf(job)
+    with database.session() as session:
+        follow_ups = session.scalars(select(Job).where(Job.kind == "recheck_thread_watches")).all()
+
+    assert first["outcome"] == outcome
+    assert first["thread_watch_job_created"] is True
+    assert second["thread_watch_job_created"] is False
+    assert len(follow_ups) == 1
+    assert extractor.documents == extracts * 2
+
+
+def test_thread_watch_recheck_job_dispatches_through_the_existing_lease_queue(database):
+    queue = JobQueue(database)
+    watches = FakeThreadWatches()
+    case, source = _case_source(Repository(database))
+    queue.enqueue(
+        kind="recheck_thread_watches",
+        case_id=case["id"],
+        source_id=source["id"],
+        idempotency_key=f"thread-watch:{case['id']}:doc_fixture",
+        payload={"document_id": "doc_fixture"},
+        now=NOW,
+    )
+    worker = _worker(queue, FakeRepository(), FakeIntake(), FakeExtractor(), thread_watches=watches)
+
+    result = worker.run_once(now=NOW)
+
+    assert result["state"] == "succeeded"
+    assert result["result"] == {"document_id": "doc_fixture", "watch_runs": []}
+    assert watches.calls == [("run", case["id"], "doc_fixture")]
 
 
 def test_worker_records_handler_exception_for_retry(database):

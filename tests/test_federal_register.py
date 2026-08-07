@@ -67,6 +67,59 @@ def test_discovery_follows_official_cursor_and_preserves_receipts():
     assert batch.reported_count == 3
 
 
+def test_discovery_sends_and_preserves_the_optional_presidential_documents_filter():
+    configuration = {**CONFIG, "document_type": "PRESDOCU"}
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        page = request.url.params.get("page", "1")
+        if page == "1":
+            return httpx.Response(
+                200,
+                json={
+                    "count": 2,
+                    "next_page_url": (
+                        "https://www.federalregister.gov/api/v1/documents.json?"
+                        "page=2&conditions%5Btype%5D%5B%5D=PRESDOCU"
+                    ),
+                    "results": [_document("2025-00001")],
+                },
+                request=request,
+            )
+        return httpx.Response(
+            200,
+            json={"count": 2, "next_page_url": None, "results": [_document("2025-00002")]},
+            request=request,
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        batch = FederalRegisterConnector(client=client).discover(configuration)
+
+    assert [item["external_id"] for item in batch.documents] == ["2025-00001", "2025-00002"]
+    assert requests[0].url.params.get("conditions[type][]") == "PRESDOCU"
+    assert requests[1].url.params.get("conditions[type][]") == "PRESDOCU"
+
+
+def test_filtered_discovery_rejects_a_pagination_url_that_loses_its_document_type():
+    configuration = {**CONFIG, "document_type": "PRESDOCU"}
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "count": 1,
+                "next_page_url": "https://www.federalregister.gov/api/v1/documents.json?page=2",
+                "results": [_document("2025-00001")],
+            },
+            request=request,
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(ValueError, match="does not preserve the approved document type"):
+            FederalRegisterConnector(client=client).discover(configuration)
+
+
 def test_discovery_caps_at_1000_and_collapses_external_ids():
     documents = [_document(f"2025-{number:05d}") for number in range(1, 1002)]
     documents.insert(20, deepcopy(documents[0]))

@@ -955,6 +955,39 @@ class Repository:
                 for passage, page, document in rows
             ]
 
+    def search_document(self, *, case_id: str, document_id: str, query: str, limit: int = 20):
+        """Run bounded FTS inside one known Case Document for Thread Watch receipts."""
+        bounded_limit = max(1, min(limit, 20))
+        normalized_query = " ".join(query.split())
+        tsquery = func.websearch_to_tsquery("english", normalized_query)
+        rank = func.ts_rank_cd(Passage.search_vector, tsquery)
+        with self.database.session() as session:
+            rows = session.execute(
+                select(Passage, Page, Document, rank.label("rank"))
+                .join(Page, Page.id == Passage.page_id)
+                .join(Document, Document.id == Passage.document_id)
+                .where(
+                    Passage.case_id == case_id,
+                    Passage.document_id == document_id,
+                    Document.case_id == case_id,
+                    Page.quality_status.in_(("native_searchable", "ocr_searchable")),
+                    Passage.search_vector.op("@@")(tsquery),
+                )
+                .order_by(rank.desc(), Page.page_number, Passage.ordinal)
+                .limit(bounded_limit)
+            ).all()
+            return [
+                self._passage_result(
+                    session,
+                    passage,
+                    page,
+                    document,
+                    float(score),
+                    "PostgreSQL English full-text search scoped to triggering Document",
+                )
+                for passage, page, document, score in rows
+            ]
+
     @staticmethod
     def _safe_lightbox_mapping(values: dict, keys: tuple[str, ...]) -> dict:
         return {

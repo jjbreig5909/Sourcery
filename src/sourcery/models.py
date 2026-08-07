@@ -225,6 +225,104 @@ class Entity(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class EntityConcept(Base):
+    __tablename__ = "entity_concepts"
+    __table_args__ = (UniqueConstraint("normalized_name", "entity_type"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(300), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class EntityAlias(Base):
+    __tablename__ = "entity_aliases"
+    __table_args__ = (UniqueConstraint("normalized_alias", "entity_type"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    concept_id: Mapped[str] = mapped_column(ForeignKey("entity_concepts.id", ondelete="CASCADE"), index=True)
+    alias: Mapped[str] = mapped_column(String(300), nullable=False)
+    normalized_alias: Mapped[str] = mapped_column(String(300), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class EntityConceptMember(Base):
+    __tablename__ = "entity_concept_members"
+    __table_args__ = (UniqueConstraint("entity_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    concept_id: Mapped[str] = mapped_column(ForeignKey("entity_concepts.id", ondelete="CASCADE"), index=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class DocumentRelationship(Base):
+    __tablename__ = "document_relationships"
+    __table_args__ = (
+        UniqueConstraint("parent_document_id", "child_document_id", "relationship_type"),
+        CheckConstraint("parent_document_id <> child_document_id", name="ck_document_relationships_distinct"),
+        CheckConstraint(
+            "relationship_type IN ('revision', 'redaction_release', 'supersedes', 'duplicate_expression')",
+            name="ck_document_relationships_type",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    parent_document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    child_document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    relationship_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    established_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class FindingRecheckProposal(Base):
+    __tablename__ = "finding_recheck_proposals"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id", ondelete="CASCADE"), index=True)
+    base_content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    base_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    proposed_status: Mapped[str] = mapped_column(String(40), nullable=False)
+    proposed_assessment: Mapped[str] = mapped_column(Text, nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    authoring_agent: Mapped[str] = mapped_column(String(200), nullable=False)
+    authoring_model: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class FindingRecheckEvidenceRef(Base):
+    __tablename__ = "finding_recheck_evidence_refs"
+    __table_args__ = (
+        UniqueConstraint("proposal_id", "page_id", "role", "excerpt"),
+        CheckConstraint("role IN ('supporting', 'contradicting', 'limiting')", name="ck_finding_recheck_evidence_role"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    proposal_id: Mapped[str] = mapped_column(ForeignKey("finding_recheck_proposals.id", ondelete="CASCADE"))
+    page_id: Mapped[str] = mapped_column(ForeignKey("pages.id"), index=True)
+    role: Mapped[str] = mapped_column(String(40), nullable=False)
+    excerpt: Mapped[str] = mapped_column(Text, nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class FindingRecheckDecision(Base):
+    __tablename__ = "finding_recheck_decisions"
+    __table_args__ = (CheckConstraint("outcome IN ('accepted', 'rejected')", name="ck_finding_recheck_decisions_outcome"), UniqueConstraint("proposal_id"))
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    proposal_id: Mapped[str] = mapped_column(ForeignKey("finding_recheck_proposals.id", ondelete="CASCADE"))
+    outcome: Mapped[str] = mapped_column(String(40), nullable=False)
+    reviewer: Mapped[str] = mapped_column(String(200), nullable=False)
+    decision_note: Mapped[str] = mapped_column(Text, nullable=False)
+    applied_content_sha256: Mapped[str | None] = mapped_column(String(64))
+    applied_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class Corkboard(Base):
     __tablename__ = "corkboards"
     __table_args__ = (UniqueConstraint("case_id", "name"),)
@@ -403,6 +501,43 @@ class ThreadPull(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class ThreadWatch(Base):
+    __tablename__ = "thread_watches"
+    __table_args__ = (
+        UniqueConstraint("edge_id"),
+        CheckConstraint("result_limit BETWEEN 1 AND 20", name="ck_thread_watches_result_limit"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    edge_id: Mapped[str] = mapped_column(ForeignKey("corkboard_edges.id", ondelete="CASCADE"))
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    queries: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    result_limit: Mapped[int] = mapped_column(Integer, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class ThreadWatchRun(Base):
+    __tablename__ = "thread_watch_runs"
+    __table_args__ = (
+        UniqueConstraint("watch_id", "document_id", name="uq_thread_watch_runs_watch_document"),
+        CheckConstraint(
+            "outcome IN ('no_new_evidence', 'candidate_evidence', 'failed')",
+            name="ck_thread_watch_runs_outcome",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    watch_id: Mapped[str] = mapped_column(ForeignKey("thread_watches.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    results: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    result_page_ids: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    failure: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    outcome: Mapped[str] = mapped_column(String(40), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class SourceFeed(Base):
     __tablename__ = "source_feeds"
 
@@ -416,6 +551,51 @@ class SourceFeed(Base):
     last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_succeeded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class SourceScoutWatch(Base):
+    __tablename__ = "source_scout_watches"
+    __table_args__ = (UniqueConstraint("fingerprint"), Index("ix_source_scout_watches_due", "enabled", "next_poll_at"))
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(300), nullable=False)
+    connector: Mapped[str] = mapped_column(String(80), nullable=False)
+    configuration: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    poll_interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    next_poll_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_succeeded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class CollectionProposal(Base):
+    __tablename__ = "collection_proposals"
+    __table_args__ = (
+        UniqueConstraint("fingerprint"),
+        UniqueConstraint("case_id"),
+        CheckConstraint("state IN ('pending', 'accepted', 'rejected')", name="ck_collection_proposals_state"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    watch_id: Mapped[str | None] = mapped_column(ForeignKey("source_scout_watches.id", ondelete="SET NULL"), index=True)
+    connector: Mapped[str] = mapped_column(String(80), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    case_spec: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    source_spec: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    feed_spec: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    discovery_receipt: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    state: Mapped[str] = mapped_column(String(40), default="pending", nullable=False, index=True)
+    reviewer: Mapped[str | None] = mapped_column(String(200))
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    case_id: Mapped[str | None] = mapped_column(ForeignKey("cases.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 

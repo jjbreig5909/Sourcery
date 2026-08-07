@@ -1,9 +1,9 @@
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
-from sourcery.feeds import FEDERAL_REGISTER_API_HOST
+from sourcery.feeds import FEDERAL_REGISTER_API_HOST, FEDERAL_REGISTER_DOCUMENT_TYPES
 
 
 FIELDS = (
@@ -23,7 +23,14 @@ class DiscoveryBatch:
     reported_count: int
 
 
-def _approved_url(value: str, *, hosts: set[str], label: str, path_prefix: str | None = None) -> str:
+def _approved_url(
+    value: str,
+    *,
+    hosts: set[str],
+    label: str,
+    path_prefix: str | None = None,
+    document_type: str | None = None,
+) -> str:
     parsed = urlparse(value)
     if parsed.scheme != "https" or parsed.username or parsed.password or parsed.port:
         raise ValueError(f"{label} is not an approved HTTPS URL")
@@ -31,6 +38,10 @@ def _approved_url(value: str, *, hosts: set[str], label: str, path_prefix: str |
         raise ValueError(f"{label} host is outside the approved source policy")
     if path_prefix and not parsed.path.startswith(path_prefix):
         raise ValueError(f"{label} path is outside the approved source policy")
+    if document_type is not None:
+        values = parse_qs(parsed.query).get("conditions[type][]")
+        if values != [document_type]:
+            raise ValueError(f"{label} does not preserve the approved document type")
     return value
 
 
@@ -61,9 +72,13 @@ class FederalRegisterConnector:
         maximum = int(configuration["max_documents"])
         if not 1 <= maximum <= 1000:
             raise ValueError("Federal Register discovery must be capped between 1 and 1000 documents")
+        document_type = configuration.get("document_type")
+        if document_type is not None and document_type not in FEDERAL_REGISTER_DOCUMENT_TYPES:
+            raise ValueError("Federal Register discovery document_type is not approved")
         params = [
             ("conditions[publication_date][gte]", configuration["publication_date_gte"]),
             ("conditions[publication_date][lte]", configuration["publication_date_lte"]),
+            *([("conditions[type][]", document_type)] if document_type else []),
             ("order", configuration["order"]),
             ("per_page", "100"),
             *(("fields[]", field) for field in FIELDS),
@@ -80,6 +95,7 @@ class FederalRegisterConnector:
                 hosts={FEDERAL_REGISTER_API_HOST},
                 label="Federal Register pagination URL",
                 path_prefix="/api/v1/documents",
+                document_type=document_type if not first_request else None,
             )
             response = client.get(next_url, params=params if first_request else None)
             response.raise_for_status()

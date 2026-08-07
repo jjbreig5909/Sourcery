@@ -2,7 +2,7 @@
 
 Sources plus sorcery: a private, agent-first primary-source knowledge engine.
 
-The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder contains the proven M0/M1 evidence chain, M2A overnight spine, and M2B selective-OCR implementation. Approved feeds and page-level OCR use PostgreSQL-leased work in the same resource-bounded worker; immutable intake, search, Lightbox, Findings, Corkboard, and edge review retain their existing contracts.
+The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder contains the proven M0/M1 evidence chain, M2A overnight spine, M2B selective OCR, M3 Case-compounding Thread Watch, and M4 approval-gated Scout (all live through August 7, 2026). Approved feeds, page-level OCR, document-scoped rechecks, and metadata-only scouting use PostgreSQL-leased work in the same resource-bounded worker; immutable intake, search, Lightbox, Findings, Corkboard, and human review retain their existing contracts.
 
 ## Current topology
 
@@ -20,7 +20,7 @@ scan page -----> CPU Tesseract ---------> derived OCR receipt
                     Findings Markdown (canonical; database is a search cache)
 ```
 
-There are two application process types from one image: `sourcery` serves FastAPI/MCP and `worker` runs Docarr/Papermill/OCR jobs. An isolated `postgres` is both system of record and durable job queue. Tesseract runs CPU-only in the worker, one page at a time; there is no Redis, Celery, Kafka, vector database, separate search/OCR service, or model dependency in M2B.
+There are two application process types from one image: `sourcery` serves FastAPI/MCP and `worker` runs Docarr/Papermill/OCR, Thread Watch, and Scout jobs. An isolated `postgres` is both system of record and durable job queue. Tesseract runs CPU-only in the worker, one page at a time; there is no Redis, Celery, Kafka, vector database, separate search/OCR/Scout service, or model dependency in the worker.
 
 ## Data boundaries
 
@@ -191,7 +191,7 @@ The suite covers the original evidence chain plus approved feed validation, curs
 
 ## Live Jefflix deployment
 
-The LAN-only M0 service is live at `http://192.168.0.136:8777` through the Compose Manager project `/boot/config/plugins/compose.manager/projects/Sourcery`.
+The LAN-only Sourcery service is live at `http://192.168.0.136:8777` through the Compose Manager project `/boot/config/plugins/compose.manager/projects/Sourcery`. M2B selective OCR plus the M3 Thread Watch and M4 Scout gates were proven on August 7, 2026; Runbook 05 holds the dated deployment, review, exact-page, and restore receipts.
 
 | State | Live path |
 |---|---|
@@ -202,7 +202,7 @@ The LAN-only M0 service is live at `http://192.168.0.136:8777` through the Compo
 | Canonical Findings | `/mnt/disk9/sourcery/findings` |
 | Verified backups | `/mnt/disk9/sourcery/backups` |
 
-The box-only `.env` is mode 600 and must set `SOURCERY_DERIVED_PATH=/mnt/disk9/sourcery/derived` before M2B deployment. PostgreSQL has no published port, the worker has no published port, and Sourcery is absent from the public proxy/tunnel. See the runbook for the storage preflight, placement correction, and recoverable cache staging snapshot. The path documents intended M2B placement; live completion still requires the runbook's dated deployment and proof receipts.
+The box-only `.env` is mode 600 and sets `SOURCERY_DERIVED_PATH=/mnt/disk9/sourcery/derived`. PostgreSQL has no published port, the worker has no published port, and Sourcery is absent from the public proxy/tunnel. See the runbook for the proven storage preflight, placement correction, protected recoverable cache staging snapshot, and dated M2B proof receipts.
 
 The first live Corkboard is [`First red string`](http://192.168.0.136:8777/corkboard/board_27cbe109-16d2-466e-83b4-3807e6037d2f). It remains the original read-only acceptance receipt. The interactive acceptance surface is [`Interactive acceptance`](http://192.168.0.136:8777/corkboard/board_76df091c-5d8e-40cb-bdb6-6be1c5d96ddc).
 

@@ -26,6 +26,7 @@ from sourcery.models import (
     ThreadPull,
     utcnow,
 )
+from sourcery.thread_watch import ThreadWatchService
 
 
 def _timestamp(value):
@@ -162,6 +163,7 @@ class CorkboardService:
     def __init__(self, database, repository):
         self.database = database
         self.repository = repository
+        self.thread_watches = ThreadWatchService(database, repository)
 
     def create_entity(self, *, case_id, name, entity_type):
         normalized_name = re.sub(r"\s+", " ", name.strip().lower())
@@ -677,6 +679,30 @@ class CorkboardService:
             session.flush()
             return _pull_dict(pull)
 
+    def watch_edge(self, *, corkboard_id, edge_id, description, queries, result_limit=5):
+        return self.thread_watches.watch_edge(
+            corkboard_id=corkboard_id,
+            edge_id=edge_id,
+            description=description,
+            queries=queries,
+            result_limit=result_limit,
+        )
+
+    def get_thread_watch(self, corkboard_id, edge_id):
+        return self.thread_watches.get_thread_watch(corkboard_id, edge_id)
+
+    def set_thread_watch_enabled(self, *, corkboard_id, edge_id, enabled):
+        return self.thread_watches.set_enabled(corkboard_id=corkboard_id, edge_id=edge_id, enabled=enabled)
+
+    def run_thread_watches_for_document(self, *, case_id, document_id):
+        return self.thread_watches.run_watches_for_document(case_id=case_id, document_id=document_id)
+
+    def has_enabled_thread_watches(self, case_id):
+        return self.thread_watches.has_enabled_watches(case_id)
+
+    def list_findings_needing_recheck(self, case_id, limit=20):
+        return self.thread_watches.list_findings_needing_recheck(case_id, limit=limit)
+
     def get_corkboard(self, corkboard_id):
         with self.database.session() as session:
             board = session.get(Corkboard, corkboard_id)
@@ -706,4 +732,5 @@ class CorkboardService:
                 card["entity"] = entities[card["entity_id"]]
         for edge in edges:
             edge["review"] = self.get_edge_review(corkboard_id, edge["id"])
+            edge["thread_watch"] = self.thread_watches.get_watch_for_edge(edge["id"])
         return {**board_payload, "cards": cards, "edges": edges, "pulls": pulls}

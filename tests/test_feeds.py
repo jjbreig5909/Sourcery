@@ -39,6 +39,7 @@ def test_federal_register_seed_is_bounded_and_approved():
         (lambda seed: seed["feed"].update(api_url="http://www.federalregister.gov/api/v1/documents.json"), "HTTPS"),
         (lambda seed: seed["feed"].update(api_url="https://example.test/documents.json"), "discovery host"),
         (lambda seed: seed["feed"].update(pdf_hosts=["example.test"]), "PDF host"),
+        (lambda seed: seed["feed"].update(document_type="RULE"), "document_type"),
         (lambda seed: seed["feed"].update(publication_date_gte="2025-02-01"), "date window"),
         (lambda seed: seed["feed"].update(max_documents=1001), "between 1 and 1000"),
         (lambda seed: seed["feed"].update(poll_interval_seconds=299), "at least 300"),
@@ -68,3 +69,14 @@ def test_feed_configuration_is_idempotent(database):
     assert second["created"] is False
     assert second["connector"] == "federal_register"
     assert second["next_poll_at"] is not None
+
+
+def test_optional_presidential_documents_filter_is_preserved_in_configuration(database, tmp_path):
+    seed = deepcopy(load_feed_seed(SEED_PATH))
+    seed["feed"]["document_type"] = "PRESDOCU"
+    path = tmp_path / "presidential-documents.json"
+    path.write_text(json.dumps(seed), encoding="utf-8")
+
+    configured = configure_feed(path, repository=Repository(database), queue=JobQueue(database))
+
+    assert configured["configuration"]["document_type"] == "PRESDOCU"

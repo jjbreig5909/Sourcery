@@ -18,17 +18,29 @@ def _evidence(payload_name, payload):
 
 
 class Librarian:
-    def __init__(self, repository, finding_service=None, corkboard_service=None, operations=None, ocr_profile=None):
+    def __init__(self, repository, finding_service=None, corkboard_service=None, operations=None, ocr_profile=None, compounds=None, scouts=None):
         self.repository = repository
         self.finding_service = finding_service
         self.corkboard_service = corkboard_service
         self.operations = operations
         self.ocr_profile = ocr_profile or OcrProfile()
+        self.compounds = compounds
+        self.scouts = scouts
 
     def _corkboard(self):
         if self.corkboard_service is None:
             raise RuntimeError("Corkboard operations are not configured")
         return self.corkboard_service
+
+    def _compounds(self):
+        if self.compounds is None:
+            raise RuntimeError("Case-compound service is not configured")
+        return self.compounds
+
+    def _scouts(self):
+        if self.scouts is None:
+            raise RuntimeError("Collection Scout operations are not configured")
+        return self.scouts
 
     def list_cases(self, limit=50):
         return {"cases": self.repository.list_cases(limit=min(max(limit, 1), 50))}
@@ -113,6 +125,12 @@ class Librarian:
     def corpus_stats(self):
         return self.repository.corpus_stats()
 
+    def list_collection_proposals(self, state="pending", limit=50):
+        return {"collection_proposals": self._scouts().list_proposals(state=state or None, limit=min(max(limit, 1), 50))}
+
+    def get_collection_proposal(self, proposal_id):
+        return {"collection_proposal": self._scouts().get_proposal(proposal_id)}
+
     def create_finding(self, **finding):
         if self.finding_service is None:
             raise RuntimeError("Finding writes are not configured")
@@ -161,6 +179,61 @@ class Librarian:
 
     def get_corkboard(self, corkboard_id):
         return _evidence("corkboard", self._corkboard().get_corkboard(corkboard_id))
+
+    def watch_edge(self, *, corkboard_id, edge_id, description, queries, result_limit=5):
+        return {"thread_watch": self._corkboard().watch_edge(
+            corkboard_id=corkboard_id,
+            edge_id=edge_id,
+            description=description[:2000],
+            queries=queries[:5],
+            result_limit=min(max(result_limit, 1), 20),
+        )}
+
+    def get_thread_watch(self, corkboard_id, edge_id):
+        return _evidence("thread_watch", self._corkboard().get_thread_watch(corkboard_id, edge_id))
+
+    def set_thread_watch_enabled(self, *, corkboard_id, edge_id, enabled):
+        return {"thread_watch": self._corkboard().set_thread_watch_enabled(
+            corkboard_id=corkboard_id,
+            edge_id=edge_id,
+            enabled=enabled,
+        )}
+
+    def list_findings_needing_recheck(self, case_id, limit=20):
+        return _evidence(
+            "finding_rechecks",
+            self._corkboard().list_findings_needing_recheck(case_id, limit=min(max(limit, 1), 20)),
+        )
+
+    def propose_finding_recheck(self, **kwargs):
+        return _evidence("finding_recheck", self._compounds().propose_finding_recheck(**kwargs))
+
+    def get_finding_recheck(self, finding_id, proposal_id=None):
+        return _evidence("finding_recheck", self._compounds().get_finding_recheck(finding_id, proposal_id))
+
+    def search_timeline(self, **kwargs):
+        return _evidence("timeline", self._compounds().search_timeline(**kwargs))
+
+    def create_entity_concept(self, **kwargs):
+        return {"entity_concept": self._compounds().create_entity_concept(**kwargs)}
+
+    def lookup_entity_concepts(self, query, entity_type=None, limit=20):
+        return self._compounds().lookup_entity_concepts(query, entity_type=entity_type, limit=limit)
+
+    def add_document_relationship(self, **kwargs):
+        return {"document_relationship": self._compounds().add_document_relationship(**kwargs)}
+
+    def inspect_document_genealogy(self, document_id):
+        return _evidence("document_genealogy", self._compounds().inspect_document_genealogy(document_id))
+
+    def compare_documents(self, old_document_id, new_document_id, max_changes=100):
+        return _evidence(
+            "document_comparison",
+            self._compounds().compare_documents(old_document_id, new_document_id, max_changes=max_changes),
+        )
+
+    def inspect_source_independence(self, page_ids):
+        return _evidence("source_independence", self._compounds().inspect_source_independence(page_ids))
 
     def propose_edge_revision(
         self,
