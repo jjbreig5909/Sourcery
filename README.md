@@ -2,7 +2,7 @@
 
 Sources plus sorcery: a private, agent-first primary-source knowledge engine.
 
-The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder contains the proven M0/M1 evidence chain, M2A overnight spine, and M2B selective-OCR implementation. Approved feeds and page-level OCR use PostgreSQL-leased work in the same resource-bounded worker; immutable intake, search, Lightbox, Findings, Corkboard, and edge review retain their existing contracts.
+The product contract is [`sourcery-final-prd.md`](sourcery-final-prd.md). This folder contains the proven M0/M1 evidence chain, M2A overnight spine, and the live M2B selective-OCR exact-page gate (August 7, 2026). Approved feeds and page-level OCR use PostgreSQL-leased work in the same resource-bounded worker; immutable intake, search, Lightbox, Findings, Corkboard, and edge review retain their existing contracts.
 
 ## Current topology
 
@@ -191,7 +191,7 @@ The suite covers the original evidence chain plus approved feed validation, curs
 
 ## Live Jefflix deployment
 
-The LAN-only M0 service is live at `http://192.168.0.136:8777` through the Compose Manager project `/boot/config/plugins/compose.manager/projects/Sourcery`.
+The LAN-only Sourcery service is live at `http://192.168.0.136:8777` through the Compose Manager project `/boot/config/plugins/compose.manager/projects/Sourcery`. The M2B selective-OCR exact-page gate was proven on August 7, 2026; Runbook 05 holds the dated deployment, restart-recovery, and restore-validation receipts.
 
 | State | Live path |
 |---|---|
@@ -202,7 +202,7 @@ The LAN-only M0 service is live at `http://192.168.0.136:8777` through the Compo
 | Canonical Findings | `/mnt/disk9/sourcery/findings` |
 | Verified backups | `/mnt/disk9/sourcery/backups` |
 
-The box-only `.env` is mode 600 and must set `SOURCERY_DERIVED_PATH=/mnt/disk9/sourcery/derived` before M2B deployment. PostgreSQL has no published port, the worker has no published port, and Sourcery is absent from the public proxy/tunnel. See the runbook for the storage preflight, placement correction, and recoverable cache staging snapshot. The path documents intended M2B placement; live completion still requires the runbook's dated deployment and proof receipts.
+The box-only `.env` is mode 600 and sets `SOURCERY_DERIVED_PATH=/mnt/disk9/sourcery/derived`. PostgreSQL has no published port, the worker has no published port, and Sourcery is absent from the public proxy/tunnel. See the runbook for the proven storage preflight, placement correction, protected recoverable cache staging snapshot, and dated M2B proof receipts.
 
 The first live Corkboard is [`First red string`](http://192.168.0.136:8777/corkboard/board_27cbe109-16d2-466e-83b4-3807e6037d2f). It remains the original read-only acceptance receipt. The interactive acceptance surface is [`Interactive acceptance`](http://192.168.0.136:8777/corkboard/board_76df091c-5d8e-40cb-bdb6-6be1c5d96ddc).
 
