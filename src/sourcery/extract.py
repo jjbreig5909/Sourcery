@@ -2,7 +2,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz
 import pypdf
 from pypdf import PdfReader
 

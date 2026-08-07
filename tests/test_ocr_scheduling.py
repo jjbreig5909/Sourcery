@@ -1,7 +1,7 @@
 import hashlib
 from datetime import datetime, timezone
 
-import fitz
+import pymupdf as fitz
 from sqlalchemy import select
 
 from sourcery.extract import PdfExtractor
