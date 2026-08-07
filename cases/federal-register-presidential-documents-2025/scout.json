@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "watch": {
+    "name": "Federal Register — Presidential Documents, February 2025",
+    "connector": "federal_register",
+    "api_url": "https://www.federalregister.gov/api/v1/documents.json",
+    "pdf_hosts": ["www.govinfo.gov"],
+    "document_type": "PRESDOCU",
+    "publication_date_gte": "2025-02-01",
+    "publication_date_lte": "2025-02-15",
+    "order": "oldest",
+    "max_documents": 250,
+    "poll_interval_seconds": 86400
+  },
+  "proposal": {
+    "case": {
+      "name": "Federal Register — Presidential Documents, February 2025",
+      "purpose": "Create a bounded primary-source Case for Presidential Documents published in the Federal Register during February 1–15, 2025.",
+      "research_questions": [
+        "What directives, proclamations, and notices were published as Presidential Documents during this period?",
+        "Which stated authorities, dates, and implementation directions recur across the bounded collection?"
+      ],
+      "source_policy": {
+        "approved_hosts": ["www.federalregister.gov", "www.govinfo.gov"]
+      }
+    },
+    "source": {
+      "name": "Federal Register API and GovInfo Presidential Documents PDFs",
+      "publisher": "Office of the Federal Register, National Archives and Records Administration",
+      "source_type": "official_repository",
+      "source_page_url": "https://www.federalregister.gov/"
+    },
+    "rationale": "A bounded, later-2025 collection of official Presidential Documents is a worthwhile primary-source Case that can reuse Sourcery's proven Federal Register and GovInfo evidence chain without widening hosts."
+  }
+}

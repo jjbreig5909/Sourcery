@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 
 FEDERAL_REGISTER_API_HOST = "www.federalregister.gov"
 FEDERAL_REGISTER_PDF_HOST = "www.govinfo.gov"
+FEDERAL_REGISTER_DOCUMENT_TYPES = {"PRESDOCU"}
 
 
 def _https_host(value: str, *, label: str) -> str:
@@ -51,6 +52,9 @@ def load_feed_seed(path) -> dict:
         raise ValueError("Federal Register date window is reversed")
     if feed.get("order") not in {"oldest", "newest"}:
         raise ValueError("Federal Register order must be oldest or newest")
+    document_type = feed.get("document_type")
+    if document_type is not None and document_type not in FEDERAL_REGISTER_DOCUMENT_TYPES:
+        raise ValueError("Federal Register document_type must be one approved value")
     maximum = feed.get("max_documents")
     if not isinstance(maximum, int) or isinstance(maximum, bool) or not 1 <= maximum <= 1000:
         raise ValueError("Federal Register max_documents must be between 1 and 1000")
