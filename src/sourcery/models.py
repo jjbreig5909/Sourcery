@@ -10,6 +10,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -211,6 +212,324 @@ class Finding(Base):
             persisted=True,
         ),
     )
+
+
+class CaseSection(Base):
+    __tablename__ = "case_sections"
+    __table_args__ = (
+        UniqueConstraint("case_id", "id", name="uq_case_sections_case_id_id"),
+        CheckConstraint("btrim(title) <> ''", name="ck_case_sections_title_nonblank"),
+        CheckConstraint("display_order >= 0", name="ck_case_sections_display_order"),
+        Index("ix_case_sections_case_order", "case_id", "display_order", "created_at", "id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class Thread(Base):
+    __tablename__ = "threads"
+    __table_args__ = (
+        UniqueConstraint("case_id", "id", name="uq_threads_case_id_id"),
+        ForeignKeyConstraint(
+            ["case_id", "section_id"],
+            ["case_sections.case_id", "case_sections.id"],
+            name="fk_threads_case_section",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        ForeignKeyConstraint(
+            ["case_id", "parent_thread_id"],
+            ["threads.case_id", "threads.id"],
+            name="fk_threads_case_parent",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        CheckConstraint("parent_thread_id IS NULL OR parent_thread_id <> id", name="ck_threads_not_self_parent"),
+        CheckConstraint("btrim(inquiry) <> ''", name="ck_threads_inquiry_nonblank"),
+        CheckConstraint("title IS NULL OR btrim(title) <> ''", name="ck_threads_title_nonblank"),
+        CheckConstraint("state IN ('active', 'waiting', 'resolved', 'dead')", name="ck_threads_state"),
+        CheckConstraint("display_order >= 0", name="ck_threads_display_order"),
+        Index("ix_threads_case_state_updated", "case_id", "state", sql_text("updated_at DESC"), "id"),
+        Index("ix_threads_case_section_order", "case_id", "section_id", "display_order", "id"),
+        Index("ix_threads_case_parent_order", "case_id", "parent_thread_id", "display_order", "id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), nullable=False)
+    section_id: Mapped[str | None] = mapped_column(String(64))
+    parent_thread_id: Mapped[str | None] = mapped_column(String(64))
+    inquiry: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str | None] = mapped_column(String(300))
+    state: Mapped[str] = mapped_column(String(40), default="active", nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ThreadRelation(Base):
+    __tablename__ = "thread_relations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["case_id", "source_thread_id"],
+            ["threads.case_id", "threads.id"],
+            name="fk_thread_relations_case_source",
+        ),
+        ForeignKeyConstraint(
+            ["case_id", "target_thread_id"],
+            ["threads.case_id", "threads.id"],
+            name="fk_thread_relations_case_target",
+        ),
+        CheckConstraint("source_thread_id <> target_thread_id", name="ck_thread_relations_distinct"),
+        CheckConstraint(
+            "relation_type IN ('depends_on', 'contradicts', 'shares_evidence', 'continuation_of', 'contributes_to')",
+            name="ck_thread_relations_type",
+        ),
+        CheckConstraint("btrim(rationale) <> ''", name="ck_thread_relations_rationale_nonblank"),
+        CheckConstraint("btrim(created_by) <> ''", name="ck_thread_relations_created_by_nonblank"),
+        CheckConstraint(
+            "(retired_at IS NULL AND retired_by IS NULL AND retirement_reason IS NULL) OR "
+            "(retired_at IS NOT NULL AND retired_by IS NOT NULL AND btrim(retired_by) <> '' "
+            "AND retirement_reason IS NOT NULL AND btrim(retirement_reason) <> '')",
+            name="ck_thread_relations_retirement_fields",
+        ),
+        Index("ix_thread_relations_source_thread_id", "source_thread_id"),
+        Index("ix_thread_relations_target_thread_id", "target_thread_id"),
+        Index(
+            "uq_thread_relations_active_identity",
+            "source_thread_id",
+            "target_thread_id",
+            "relation_type",
+            unique=True,
+            postgresql_where=sql_text("retired_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), nullable=False)
+    source_thread_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_thread_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    relation_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retired_by: Mapped[str | None] = mapped_column(String(200))
+    retirement_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class ThreadCurrentRead(Base):
+    __tablename__ = "thread_current_reads"
+    __table_args__ = (
+        UniqueConstraint("thread_id", "id", name="uq_thread_current_reads_thread_id_id"),
+        UniqueConstraint("thread_id", "revision_number", name="uq_thread_current_reads_revision"),
+        CheckConstraint("revision_number >= 1", name="ck_thread_current_reads_revision_number"),
+        CheckConstraint("btrim(assessment) <> ''", name="ck_thread_current_reads_assessment_nonblank"),
+        CheckConstraint("btrim(change_reason) <> ''", name="ck_thread_current_reads_change_reason_nonblank"),
+        CheckConstraint("btrim(authoring_actor) <> ''", name="ck_thread_current_reads_actor_nonblank"),
+        Index("ix_thread_current_reads_thread_revision", "thread_id", sql_text("revision_number DESC")),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    thread_id: Mapped[str] = mapped_column(ForeignKey("threads.id", ondelete="CASCADE"), nullable=False)
+    revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    assessment: Mapped[str] = mapped_column(Text, nullable=False)
+    uncertainty_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    next_move: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    change_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    authoring_actor: Mapped[str] = mapped_column(String(200), nullable=False)
+    authoring_model: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ThreadCurrentReadRef(Base):
+    __tablename__ = "thread_current_read_refs"
+    __table_args__ = (
+        CheckConstraint(
+            "(page_id IS NOT NULL AND finding_id IS NULL AND finding_content_sha256 IS NULL "
+            "AND finding_updated_at IS NULL) OR "
+            "(page_id IS NULL AND finding_id IS NOT NULL AND finding_content_sha256 IS NOT NULL "
+            "AND char_length(finding_content_sha256) = 64 AND finding_updated_at IS NOT NULL)",
+            name="ck_thread_current_read_refs_exactly_one_target",
+        ),
+        CheckConstraint("btrim(note) <> ''", name="ck_thread_current_read_refs_note_nonblank"),
+        CheckConstraint("display_order >= 0", name="ck_thread_current_read_refs_display_order"),
+        Index(
+            "uq_thread_current_read_refs_page",
+            "current_read_id",
+            "page_id",
+            unique=True,
+            postgresql_where=sql_text("page_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_thread_current_read_refs_finding",
+            "current_read_id",
+            "finding_id",
+            unique=True,
+            postgresql_where=sql_text("finding_id IS NOT NULL"),
+        ),
+        Index("ix_thread_current_read_refs_order", "current_read_id", "display_order", "id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    current_read_id: Mapped[str] = mapped_column(ForeignKey("thread_current_reads.id", ondelete="CASCADE"), nullable=False)
+    page_id: Mapped[str | None] = mapped_column(ForeignKey("pages.id"))
+    finding_id: Mapped[str | None] = mapped_column(ForeignKey("findings.id"))
+    finding_content_sha256: Mapped[str | None] = mapped_column(String(64))
+    finding_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class Resolution(Base):
+    __tablename__ = "resolutions"
+    __table_args__ = (
+        UniqueConstraint("thread_id", "id", name="uq_resolutions_thread_id_id"),
+        UniqueConstraint("thread_id", "revision_number", name="uq_resolutions_revision"),
+        ForeignKeyConstraint(
+            ["thread_id", "basis_current_read_id"],
+            ["thread_current_reads.thread_id", "thread_current_reads.id"],
+            name="fk_resolutions_thread_basis_read",
+        ),
+        ForeignKeyConstraint(
+            ["thread_id", "supersedes_resolution_id"],
+            ["resolutions.thread_id", "resolutions.id"],
+            name="fk_resolutions_thread_supersedes",
+        ),
+        CheckConstraint("revision_number >= 1", name="ck_resolutions_revision_number"),
+        CheckConstraint(
+            "(revision_number = 1 AND supersedes_resolution_id IS NULL AND supersession_reason IS NULL) OR "
+            "(revision_number > 1 AND supersedes_resolution_id IS NOT NULL AND supersession_reason IS NOT NULL "
+            "AND btrim(supersession_reason) <> '')",
+            name="ck_resolutions_supersession_fields",
+        ),
+        CheckConstraint("btrim(statement) <> ''", name="ck_resolutions_statement_nonblank"),
+        CheckConstraint("btrim(stop_reason) <> ''", name="ck_resolutions_stop_reason_nonblank"),
+        CheckConstraint("btrim(accepted_by) <> ''", name="ck_resolutions_accepted_by_nonblank"),
+        Index("ix_resolutions_thread_revision", "thread_id", sql_text("revision_number DESC")),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    thread_id: Mapped[str] = mapped_column(ForeignKey("threads.id", ondelete="CASCADE"), nullable=False)
+    revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    basis_current_read_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False)
+    remaining_uncertainty: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    stop_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    supersedes_resolution_id: Mapped[str | None] = mapped_column(String(64))
+    supersession_reason: Mapped[str | None] = mapped_column(Text)
+    accepted_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ThreadStateChange(Base):
+    __tablename__ = "thread_state_changes"
+    __table_args__ = (
+        UniqueConstraint("thread_id", "change_number", name="uq_thread_state_changes_number"),
+        ForeignKeyConstraint(
+            ["thread_id", "resolution_id"],
+            ["resolutions.thread_id", "resolutions.id"],
+            name="fk_thread_state_changes_thread_resolution",
+        ),
+        CheckConstraint("change_number >= 1", name="ck_thread_state_changes_number"),
+        CheckConstraint(
+            "prior_state IS NULL OR prior_state IN ('active', 'waiting', 'resolved', 'dead')",
+            name="ck_thread_state_changes_prior_state",
+        ),
+        CheckConstraint(
+            "new_state IN ('active', 'waiting', 'resolved', 'dead')",
+            name="ck_thread_state_changes_new_state",
+        ),
+        CheckConstraint("prior_state IS NULL OR prior_state <> new_state", name="ck_thread_state_changes_not_same"),
+        CheckConstraint(
+            "(change_number = 1 AND prior_state IS NULL AND new_state = 'active') OR "
+            "(change_number > 1 AND prior_state IS NOT NULL)",
+            name="ck_thread_state_changes_initial",
+        ),
+        CheckConstraint(
+            "(new_state = 'waiting' AND requested_input IS NOT NULL AND btrim(requested_input) <> '' "
+            "AND decline_consequence IS NOT NULL AND btrim(decline_consequence) <> '') OR "
+            "(new_state <> 'waiting' AND requested_input IS NULL AND decline_consequence IS NULL "
+            "AND recommendation IS NULL)",
+            name="ck_thread_state_changes_waiting_fields",
+        ),
+        CheckConstraint(
+            "(new_state = 'resolved' AND resolution_id IS NOT NULL) OR "
+            "(new_state <> 'resolved' AND resolution_id IS NULL)",
+            name="ck_thread_state_changes_resolution",
+        ),
+        CheckConstraint("btrim(reason) <> ''", name="ck_thread_state_changes_reason_nonblank"),
+        CheckConstraint("btrim(actor) <> ''", name="ck_thread_state_changes_actor_nonblank"),
+        Index("ix_thread_state_changes_thread_number", "thread_id", sql_text("change_number DESC")),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    thread_id: Mapped[str] = mapped_column(ForeignKey("threads.id", ondelete="CASCADE"), nullable=False)
+    change_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    prior_state: Mapped[str | None] = mapped_column(String(40))
+    new_state: Mapped[str] = mapped_column(String(40), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    actor: Mapped[str] = mapped_column(String(200), nullable=False)
+    requested_input: Mapped[str | None] = mapped_column(Text)
+    decline_consequence: Mapped[str | None] = mapped_column(Text)
+    recommendation: Mapped[str | None] = mapped_column(Text)
+    resolution_id: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class FindingContribution(Base):
+    __tablename__ = "finding_contributions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["thread_id", "resolution_id"],
+            ["resolutions.thread_id", "resolutions.id"],
+            name="fk_finding_contributions_thread_resolution",
+        ),
+        CheckConstraint("display_order >= 0", name="ck_finding_contributions_display_order"),
+        CheckConstraint("btrim(contribution_note) <> ''", name="ck_finding_contributions_note_nonblank"),
+        CheckConstraint("btrim(created_by) <> ''", name="ck_finding_contributions_created_by_nonblank"),
+        CheckConstraint(
+            "(withdrawn_at IS NULL AND withdrawn_by IS NULL AND withdrawal_reason IS NULL) OR "
+            "(withdrawn_at IS NOT NULL AND withdrawn_by IS NOT NULL AND btrim(withdrawn_by) <> '' "
+            "AND withdrawal_reason IS NOT NULL AND btrim(withdrawal_reason) <> '')",
+            name="ck_finding_contributions_withdrawal_fields",
+        ),
+        Index(
+            "uq_finding_contributions_active_thread",
+            "finding_id",
+            "thread_id",
+            unique=True,
+            postgresql_where=sql_text("resolution_id IS NULL AND withdrawn_at IS NULL"),
+        ),
+        Index(
+            "uq_finding_contributions_active_resolution",
+            "finding_id",
+            "thread_id",
+            "resolution_id",
+            unique=True,
+            postgresql_where=sql_text("resolution_id IS NOT NULL AND withdrawn_at IS NULL"),
+        ),
+        Index("ix_finding_contributions_finding_order", "finding_id", "display_order", "created_at", "id"),
+        Index("ix_finding_contributions_thread_id", "thread_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id", ondelete="CASCADE"), nullable=False)
+    thread_id: Mapped[str] = mapped_column(ForeignKey("threads.id", ondelete="CASCADE"), nullable=False)
+    resolution_id: Mapped[str | None] = mapped_column(String(64))
+    contribution_note: Mapped[str] = mapped_column(Text, nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    withdrawn_by: Mapped[str | None] = mapped_column(String(200))
+    withdrawal_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class Entity(Base):

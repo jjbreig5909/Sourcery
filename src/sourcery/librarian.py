@@ -18,7 +18,17 @@ def _evidence(payload_name, payload):
 
 
 class Librarian:
-    def __init__(self, repository, finding_service=None, corkboard_service=None, operations=None, ocr_profile=None, compounds=None, scouts=None):
+    def __init__(
+        self,
+        repository,
+        finding_service=None,
+        corkboard_service=None,
+        operations=None,
+        ocr_profile=None,
+        compounds=None,
+        scouts=None,
+        investigations=None,
+    ):
         self.repository = repository
         self.finding_service = finding_service
         self.corkboard_service = corkboard_service
@@ -26,6 +36,7 @@ class Librarian:
         self.ocr_profile = ocr_profile or OcrProfile()
         self.compounds = compounds
         self.scouts = scouts
+        self.investigations = investigations
 
     def _corkboard(self):
         if self.corkboard_service is None:
@@ -42,16 +53,141 @@ class Librarian:
             raise RuntimeError("Collection Scout operations are not configured")
         return self.scouts
 
+    def _investigations(self):
+        if self.investigations is None:
+            raise RuntimeError("Investigation Spine operations are not configured")
+        return self.investigations
+
     def list_cases(self, limit=50):
         return {"cases": self.repository.list_cases(limit=min(max(limit, 1), 50))}
 
-    def create_case(self, *, name, purpose, research_questions, source_policy):
+    def create_case(self, *, name, purpose="", research_questions=None, source_policy=None):
         return {"case": self.repository.create_case(
             name=name,
             purpose=purpose,
             research_questions=research_questions,
             source_policy=source_policy,
         )}
+
+    def get_case(self, case_id):
+        return {"case": self._investigations().get_case(case_id)}
+
+    def get_case_brief(self, case_id):
+        return _evidence("brief", self._investigations().get_case_brief(case_id))
+
+    def list_threads(self, case_id, state="", limit=50):
+        return _evidence(
+            "threads",
+            self._investigations().list_threads(case_id, state=state or None, limit=min(max(limit, 1), 200)),
+        )
+
+    def get_thread(self, thread_id):
+        return _evidence("thread", self._investigations().get_thread(thread_id))
+
+    def create_thread(
+        self,
+        *,
+        case_id,
+        inquiry,
+        actor,
+        title="",
+        section_id="",
+        parent_thread_id="",
+        display_order=0,
+    ):
+        return self._investigations().create_thread(
+            case_id=case_id,
+            inquiry=inquiry,
+            actor=actor,
+            title=title or None,
+            section_id=section_id or None,
+            parent_thread_id=parent_thread_id or None,
+            display_order=display_order,
+        )
+
+    def append_thread_current_read(
+        self,
+        *,
+        thread_id,
+        expected_revision_number,
+        assessment,
+        change_reason,
+        author,
+        references,
+        uncertainty_summary="",
+        next_move="",
+        authoring_model="",
+    ):
+        return _evidence(
+            "current_read",
+            self._investigations().append_current_read(
+                thread_id=thread_id,
+                expected_revision_number=expected_revision_number,
+                assessment=assessment,
+                change_reason=change_reason,
+                authoring_actor=author,
+                references=references,
+                uncertainty_summary=uncertainty_summary,
+                next_move=next_move,
+                authoring_model=authoring_model or None,
+            ),
+        )
+
+    def create_thread_relation(self, *, source_thread_id, target_thread_id, relation_type, rationale, author):
+        relation, _created = self._investigations().create_thread_relation(
+            source_thread_id=source_thread_id,
+            target_thread_id=target_thread_id,
+            relation_type=relation_type,
+            rationale=rationale,
+            actor=author,
+        )
+        return {"relation": relation}
+
+    def retire_thread_relation(self, *, relation_id, reason, author):
+        relation, _created = self._investigations().retire_thread_relation(
+            relation_id,
+            reason=reason,
+            actor=author,
+        )
+        return {"relation": relation}
+
+    def get_finding_contributions(self, finding_id, include_withdrawn=True):
+        return _evidence(
+            "finding_contributions",
+            self._investigations().get_finding_contributions(
+                finding_id,
+                include_withdrawn=include_withdrawn,
+            ),
+        )
+
+    def add_finding_contribution(
+        self,
+        *,
+        finding_id,
+        thread_id,
+        contribution_note,
+        author,
+        resolution_id="",
+        display_order=0,
+    ):
+        contribution, _created = self._investigations().add_finding_contribution(
+            finding_id=finding_id,
+            thread_id=thread_id,
+            resolution_id=resolution_id or None,
+            contribution_note=contribution_note,
+            created_by=author,
+            display_order=display_order,
+        )
+        return {"contribution": contribution}
+
+    def withdraw_finding_contribution(self, *, finding_id, contribution_id, reason, author):
+        contribution, _created = self._investigations().withdraw_finding_contribution(
+            finding_id=finding_id,
+            contribution_id=contribution_id,
+            reason=reason,
+            actor=author,
+        )
+        return {"contribution": contribution}
 
     def search(self, *, case_id, query, limit=20):
         return _evidence(

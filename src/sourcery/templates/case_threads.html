@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ case.title }} · Threads · Sourcery</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/investigation.css') }}">
+</head>
+<body>
+  <header class="case-rail"><div class="case-rail__inner"><a class="wordmark" href="/cases/{{ case.id }}">Sourcery · {{ case.title }}</a><a href="/cases/{{ case.id }}">← Case Brief</a></div></header>
+  <main class="case-shell">
+    <header class="thread-header"><p class="eyebrow">Threads lens</p><h1>What are we trying to learn?</h1><p class="inquiry">Hierarchy is an organizational map, not a proof path. Every Thread can use the Case's shared evidence and memory.</p></header>
+    <div class="thread-workspace">
+      <aside class="section-index"><h2>Sections</h2><ul>{% for section in sections %}<li>{{ section.title }}</li>{% else %}<li>No Sections yet. They are optional human organization.</li>{% endfor %}</ul></aside>
+      <section class="panel" aria-label="Case Threads">
+        {% for thread in threads %}
+        <article class="thread-row" data-child="{{ 'true' if thread.parent_thread_id else 'false' }}">
+          <span class="record-label">{{ thread.state }}{% if thread.section_id %} · organized{% endif %}</span>
+          <h2><a href="/threads/{{ thread.id }}">{{ thread.title or thread.inquiry }}</a></h2>
+          <p>{{ thread.inquiry }}</p>
+          {% if thread.current_read %}<p class="read-excerpt">{{ thread.current_read.assessment }}</p>{% endif %}
+        </article>
+        {% else %}<div class="panel__body"><p class="empty">There are no first-class Threads yet. Legacy research questions, Pulls, Watches, Corkboard edges, and Findings remain unchanged until someone explicitly creates a Thread.</p></div>{% endfor %}
+      </section>
+    </div>
+  </main>
+</body>
+</html>

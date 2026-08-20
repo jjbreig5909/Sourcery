@@ -159,7 +159,15 @@ Defines the currently justified v2 delivery sequence, milestone gates, reference
 
 It should not predict the entire future product or reproduce the historical PRD's milestone plan without re-deriving it.
 
-**Status:** Immediate next deliverable after F0.
+**Status:** Proposed roadmap; the M1 implementation contract is accepted.
+
+### `M1_INVESTIGATION_SPINE_IMPLEMENTATION_SPEC.md`
+
+Defines the accepted implementation-adjacent contract for M1: exact additive tables and constraints, Case compatibility, Thread/Resolution/Finding-lineage transactions, HTTP and MCP boundaries, service ownership, migration/backfill policy, compatibility tests, and the Federal Register end-to-end gate.
+
+It is intentionally limited to M1 and is controlled by the canonical F0 documents plus `ADR-0001` and `ADR-0002`.
+
+**Status:** Accepted implementation contract for M1.
 
 ### `SYSTEM_ARCHITECTURE.md`
 

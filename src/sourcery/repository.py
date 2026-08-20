@@ -71,11 +71,25 @@ class Repository:
         self.database = database
         self.base_url = base_url.rstrip("/")
 
-    def create_case(self, *, name, purpose, research_questions, source_policy):
+    def create_case(self, *, name, purpose="", research_questions=None, source_policy=None):
+        purpose = "" if purpose is None else purpose
+        research_questions = list(research_questions or [])
+        source_policy = dict(source_policy or {})
         with self.database.session() as session:
             slug = _slugify(name)
-            existing = session.scalar(select(Case).where(Case.slug == slug))
+            existing = session.scalar(select(Case).where(Case.slug == slug).with_for_update())
             if existing:
+                # Existing callers remain slug-idempotent. Only an exact-name
+                # request may fill metadata left at the title-only defaults;
+                # established policy is never overwritten or merged here.
+                if existing.name == name:
+                    if existing.purpose == "" and purpose:
+                        existing.purpose = purpose
+                    if existing.research_questions == [] and research_questions:
+                        existing.research_questions = research_questions
+                    if existing.source_policy == {} and source_policy:
+                        existing.source_policy = source_policy
+                    session.flush()
                 return _case_dict(existing)
             case = Case(
                 id=new_id("case"),

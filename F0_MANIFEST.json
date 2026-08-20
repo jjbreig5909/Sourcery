@@ -1,0 +1,74 @@
+{
+  "bundle": "Sourcery v2 F0 foundation documentation",
+  "branch": "reboot/investigative-system",
+  "verdict": "F0 READY WITH MINOR CLEANUP",
+  "code_changes": false,
+  "files": [
+    {
+      "path": "F0_APPLY_NOTES.md",
+      "bytes": 1610,
+      "sha256": "fb894bea7686e36236621898f52d400abf2f10ba90f794cde375234a647f57b1",
+      "change": "bundle-notes"
+    },
+    {
+      "path": "docs/AUTONOMOUS_RESEARCH_ARCHITECTURE.md",
+      "bytes": 15558,
+      "sha256": "30b8b79b587ebbcb974db46cecbe8a484597ea093f27db9c189637899b72442e",
+      "change": "replace"
+    },
+    {
+      "path": "docs/CLAIMS_CONFIDENCE_AND_CONTRADICTION.md",
+      "bytes": 20675,
+      "sha256": "adfa397bb49c89a65fa695127edac5f3956bbd14533b985bd4e4c604a31623e3",
+      "change": "add"
+    },
+    {
+      "path": "docs/DOCUMENTATION_MAP.md",
+      "bytes": 15459,
+      "sha256": "9a39abe1babe19738345aadd8ca1361618fc9ea20fd700b520c0c13220b9c98e",
+      "change": "replace"
+    },
+    {
+      "path": "docs/EVIDENCE_AND_PROVENANCE.md",
+      "bytes": 17069,
+      "sha256": "a17c92302747814743d295bf1aa3f5267340281fe2a0dd2031b5f6a841330288",
+      "change": "add"
+    },
+    {
+      "path": "docs/FOUNDATION_F0_REVIEW.md",
+      "bytes": 23963,
+      "sha256": "68633e5854229fdc22e0b6be050233f8574c3a94d0d56b3fe209dec5fb44c3ad",
+      "change": "add"
+    },
+    {
+      "path": "docs/INVESTIGATION_DOMAIN_MODEL.md",
+      "bytes": 16970,
+      "sha256": "1a9f69382a085feefa9bda232ecb82ce65a3236b586ca8d9ca60848e6443ffc2",
+      "change": "replace"
+    },
+    {
+      "path": "docs/REFERENCE_INVESTIGATIONS.md",
+      "bytes": 16306,
+      "sha256": "e49f789db238531da1a21ec1ac4dd079e8cb8afb7c40cd2c8a6a4b39a1dab11c",
+      "change": "replace"
+    },
+    {
+      "path": "docs/RESEARCH_MEMORY.md",
+      "bytes": 12458,
+      "sha256": "139d15f90ee185bff2aadfffb6c33e5ffa253e05b849fe523166545b94374fba",
+      "change": "replace"
+    },
+    {
+      "path": "docs/UX_AND_INFORMATION_ARCHITECTURE.md",
+      "bytes": 10768,
+      "sha256": "a2c96d1ebedffba03f143c52a0c7d8ad0b3df7749402441afab6e8db40e835bd",
+      "change": "replace"
+    },
+    {
+      "path": "docs/VISION.md",
+      "bytes": 11455,
+      "sha256": "b6d1d6321be4b849501af441bb6fa2f855d15e0299c6d76943886c53e74c6008",
+      "change": "replace"
+    }
+  ]
+}

@@ -1,10 +1,11 @@
 # Sourcery current-state assessment
 
-**Audit basis:** `docs/PRODUCT_CONSTITUTION.md`, `docs/VISION.md`, and the
-checked-out implementation on branch `reboot/investigative-system` on
-2026-08-19. This is an implementation assessment, not a plan or a statement
-of production health. In particular, `sourcery-final-prd.md` is useful design
-history but is not treated as evidence that a feature exists.
+**Audit basis:** `docs/PRODUCT_CONSTITUTION.md`, `docs/VISION.md`,
+`docs/ROADMAP.md`, the accepted M1 specification and ADRs, and the checked-out
+implementation on branch `reboot/investigative-system` on 2026-08-20. This is
+an implementation assessment, not a plan or a statement of production health.
+In particular, `sourcery-final-prd.md` is useful design history but is not
+treated as evidence that a feature exists.
 
 ## Executive assessment
 
@@ -19,6 +20,15 @@ inspection; canonical, cited Findings; durable PostgreSQL jobs; and a
 Corkboard where hypotheses cannot silently become evidence. These are direct
 implementations of the Constitution's evidence-before-narrative, provenance,
 attribution, scoped-absence, and cheap-hypotheses principles.
+
+M1 adds a deliberately narrow, additive investigation spine: title-only Case
+creation remains compatible with legacy full Case creation; Cases can now hold
+Sections and first-class Threads; Threads hold append-only state history,
+versioned immutable Current Reads, same-Case Page/Finding references, typed
+relations, Resolutions, and Finding contribution lineage. A small Case Brief
+and server-rendered Case/Thread views make that spine usable without replacing
+Lightbox or Corkboard. It is a structured work layer around existing evidence,
+not a replacement for the evidence kernel.
 
 The gap is equally important. The code accepts and processes PDFs, polls one
 Federal Register connector, and exposes bounded corpus operations to an MCP
@@ -37,7 +47,7 @@ investigative ontology.
 `docker-compose.yml` defines three services from one Python image:
 
 ```text
-browser ──HTTP──> FastAPI (`sourcery`) ──> Lightbox / Corkboard / JSON API
+browser ──HTTP──> FastAPI (`sourcery`) ──> Lightbox / Corkboard / Case Brief / JSON API
 agent ──stdio──> MCP `sourcery.mcp_server` ─> Librarian service boundary
                                          │
 worker ──leases──> PostgreSQL 16 <───────┘
@@ -78,8 +88,12 @@ the worker and database are not published.
   OCR; derived OCR files have canonical hash receipts.
 - `src/sourcery/repository.py` is the central persistence/read projection
   layer. It owns acquisition completion, extraction/OCR persistence,
-  provenance, page/document projections, coverage, PostgreSQL search, and the
-  Finding cache.
+  provenance, page/document projections, coverage, PostgreSQL search, the
+  Finding cache, and backward-compatible Case creation.
+- `src/sourcery/investigations.py` is the M1 transaction boundary for Case
+  Sections, Threads, Current Reads, Thread relations and state history,
+  Resolutions, Finding contribution lineage, and Case Brief projection.
+  `investigation_routes.py` exposes the matching narrow HTTP API.
 - `src/sourcery/jobs.py` and `worker.py` implement polling, durable leasing,
   retries, page OCR, feed ingestion, Thread Watch rechecks, and Scout jobs.
 - `src/sourcery/findings.py`, `compounds.py`, `case_compounds.py`,
@@ -96,14 +110,17 @@ the worker and database are not published.
 
 ### Database responsibilities and storage model
 
-PostgreSQL is the operational system of record for cases, sources, captures,
-Assets, documents, pages, passages, process runs, jobs, visual-workspace
-state, review ledgers, watches, Scout proposals, and a searchable cache of
-Findings. It uses native PostgreSQL full-text vectors with GIN indexes and a
-trigram index on passage text; it does not use Redis, Celery, Kafka, a vector
-database, or an external search service. Alembic histories live in
+PostgreSQL is the operational system of record for cases, Sections, Threads,
+sources, captures, Assets, documents, pages, passages, process runs, jobs,
+visual-workspace state, review ledgers, watches, Scout proposals, and a
+searchable cache of Findings. M1's Thread Current Reads, relations, state
+history, Resolutions, and Finding contributions are separate additive ledgers;
+they do not alter legacy evidence or Finding tables. PostgreSQL uses native
+full-text vectors with GIN indexes and a trigram index on passage text; it does
+not use Redis, Celery, Kafka, a vector database, or an external search service.
+Alembic histories live in
 `src/sourcery/migrations/versions/0001_m0_schema.py` through
-`0010_collection_scout.py`.
+`0011_m1_investigation_spine.py`.
 
 The filesystem is intentionally part of the model, not an incidental cache:
 
@@ -137,22 +154,31 @@ Librarian**. It exposes Case listing/creation, coverage and pulse, lexical and
 exact search, document/page/context/provenance reads, OCR reprocessing,
 collection-proposal reads, Finding creation, Corkboard creation/pinning/thread
 operations, watches, Finding recheck proposals, compound-research operations,
-and edge-review proposal/read operations. Search and evidence-bearing returns
-are marked `content_is_untrusted_evidence`, limited (normally at 50), and
-include coverage qualification for absence language.
+and edge-review proposal/read operations. M1 adds Case Brief, Thread,
+Current-Read, structural relation, and Finding-contribution operations.
+Search and evidence-bearing returns are marked `content_is_untrusted_evidence`,
+limited (normally at 50), and include coverage qualification for absence
+language.
 
 MCP is a carefully bounded corpus-and-reasoning facade. It has no tool
 registry, generic outbound invocation, credentials broker, research-plan API,
 agent session, memory store, or authorization identity. It can create some
 domain objects, but it cannot approve Scout proposals or directly apply
-reviewed edge/Finding changes.
+reviewed edge/Finding changes. M1 intentionally leaves Resolution acceptance,
+reopening, and arbitrary Thread-state transitions off this transport surface;
+that is not an authorization or security boundary. Resolution acceptance is a
+direct HTTP/UI workflow with attribution strings only, while authenticated
+Authority Decisions remain deferred.
 
 ### Web surfaces
 
 FastAPI routes in `src/sourcery/web.py` provide `/healthz`, case Pulse and
 coverage JSON, exact Page JSON, whitelisted original Asset delivery, a
-server-rendered Lightbox, and a server-rendered Corkboard. The small mutation
-API in `corkboard_routes.py` handles pinning, layout, hypothesis creation,
+server-rendered Lightbox, a server-rendered Corkboard, and M1 Case Brief / Case
+Thread / Thread-detail pages. `investigation_routes.py` adds scoped Case,
+Section, Thread, Current-Read, relation, state-history, Resolution, reopen,
+and Finding-contribution endpoints. The small mutation API in
+`corkboard_routes.py` continues to handle pinning, layout, hypothesis creation,
 bounded Pull-the-Thread searches, and human acceptance/rejection of edge and
 Finding review proposals.
 
@@ -186,7 +212,14 @@ visual-workspace projections.
 
 | Concept | What exists today | Classification |
 |---|---|---|
-| `Case` | Bounded investigation with purpose, JSON research questions, and source policy. | Canonical organizing concept; its questions should become first-class if they need history/status/relationships. |
+| `Case` | Bounded investigation with title/name, purpose, JSON research questions, and source policy; title-only creation defaults the latter fields safely. | Canonical organizing concept; its questions should become first-class if they need history/status/relationships. |
+| `CaseSection` | Optional ordered Case-local organization for Threads. | Additive M1 work projection; it does not reinterpret legacy Case questions. |
+| `Thread` | First-class Case-local inquiry with a current state and optional Section/parent. | Additive investigation spine; distinct from legacy Thread Pulls and Thread Watches. |
+| `ThreadRelation` | Typed directed cross-Thread relation with retirement metadata. | Additive explicit relationship ledger; same-Case and hierarchy rules fail closed. |
+| `ThreadCurrentRead` / refs | Append-only, versioned assessment snapshots with same-Case Page/Finding references and retained Finding hash/timestamp. | Immutable work-state record; narrow linkage around rather than mutation of legacy evidence. |
+| `ThreadStateChange` | Append-oriented transition history, beginning with `NULL → active`. | M1 work history; `waiting` is independent of Jobs, Pulls, and Watches. |
+| `Resolution` | Accepted Thread conclusion tied to a specific Current Read, with reopen and supersession history. | Direct UI/HTTP workflow record; `accepted_by` is attribution, not authenticated authority. |
+| `FindingContribution` | Separate linkage from a Thread/Resolution to an existing Finding, with withdrawal history. | Additive lineage; never rewrites canonical Finding Markdown or citations. |
 | `Source` | Case-scoped origin/distribution metadata. | Canonical provenance concept, but its source-type and trust/constraint vocabulary is thin. |
 | `Capture` | One timestamped HTTP acquisition attempt, metadata, collector, result/error. | Canonical provenance receipt, currently URL/PDF-centric. |
 | `Asset` | Deduplicated SHA-256 bytes with media type and relative storage path. | Canonical immutable-byte concept; broader than PDF in schema but PDF-only in intake. |
@@ -213,6 +246,10 @@ Case -> Source -> Capture -> Asset <- Document -> Page -> Passage
 
 Case -> Corkboard -> Card(Page|Entity) -> Edge -> proposal -> Page evidence refs -> decision
 Edge -> ThreadPull / ThreadWatch -> ThreadWatchRun(Document-scoped result receipt)
+
+Case -> CaseSection -> Thread -> ThreadCurrentRead -> Page / Finding references
+                               |-> ThreadStateChange -> Resolution -> FindingContribution -> Finding
+                               |-> ThreadRelation -> Thread
 ```
 
 The `Document` and `Page` paths are strong for PDFs. A future generalized
@@ -265,6 +302,22 @@ aspirations.
   `tests/test_findings.py`, `tests/test_compounds_service.py`,
   `tests/test_finding_recheck_api.py`, and MCP `create_finding`,
   `propose_finding_recheck`, `get_finding_recheck`.
+- **M1 Investigation Spine.** Migration `0011_m1_investigation_spine.py`
+  adds eight tables without changing or backfilling legacy rows. The
+  `InvestigationService` provides Case Sections, first-class Thread hierarchy
+  and typed relations, append-only state history, immutable versioned Current
+  Reads with same-Case Page/Finding references, Resolution reopen/supersession,
+  Finding contribution lineage, and on-demand Case Briefs. FastAPI and the
+  server-rendered Case/Thread views provide the human workflow; Librarian/MCP
+  exposes the defined read/structural operations only. Resolution acceptance is
+  intentionally direct HTTP/UI workflow with attributed actor strings, not an
+  authenticated authority decision. `scripts/verify-m1-investigation-spine.py`
+  is read-only against an existing Case by default; its explicit write opt-in
+  requires a separately named `m1-disposable-*` or `m1-verification-*` Case
+  and rejects the Federal Register control Case. See
+  `tests/test_m1_investigations.py`, `tests/test_m1_http.py`,
+  `tests/test_m1_verifier.py`, `tests/test_ocr_schema.py`, and
+  `tests/test_mcp_server.py`.
 - **Evidence-aware Corkboard.** `corkboard.py` makes new browser/agent
   connections hypotheses, persists positions, bounds Pull-the-Thread, requires
   exact page excerpts for stronger proposed edge states, and keeps proposal /
@@ -297,11 +350,14 @@ aspirations.
   transport smoke script.
 
 The repository contains 210 named pytest functions (with parametrization and
-fixtures yielding a larger run count in prior deployment receipts). A local
-audit attempt did **not** produce a current clean-suite result because the
-existing local Docker PostgreSQL volume had different credentials from the
-temporary validation environment. That is a local validation-environment
-blocker, not evidence that the tested feature set is absent.
+fixtures yielding a larger run count). The 2026-08-20 implementation and
+exit-assurance audit ran the full suite in the project's Linux image against
+an isolated disposable PostgreSQL test database: **285 passed, 1 warning**.
+It includes concurrent reciprocal hierarchy updates through independent
+connections, populated-0010 migration/downgrade assurance, the Federal
+Register Case-to-Lightbox flow, and a read-only default control-Case verifier.
+This is regression evidence for the checked-out code, not a statement that a
+deployed production service has been exercised.
 
 ## Architectural strengths
 
@@ -334,6 +390,11 @@ blocker, not evidence that the tested feature set is absent.
 - **Findings preserve human-readable conclusions.** Markdown as the canonical
   narrative makes results portable, reviewable, Git-friendly, and not hostage
   to a future UI. The DB cache preserves searchability.
+- **M1 preserves legacy evidence while making work legible.** Current Reads
+  point narrowly at existing Pages/Findings and retain snapshot provenance;
+  Resolution and contribution history live in new tables. This allows a Case
+  to show its current picture without converting legacy research questions,
+  Corkboard edges, Pulls, Watches, Jobs, or Finding content into M1 records.
 - **Librarian is a useful agent boundary.** It caps responses, labels hostile
   source text as untrusted evidence, keeps query scope explicit, and makes
   consequential edge/Finding review separate from ordinary retrieval.
@@ -419,24 +480,29 @@ blocker, not evidence that the tested feature set is absent.
 
 ### Experience and safety
 
-- **The server-rendered UI is intentionally narrow.** Corkboard and Lightbox
-  are credible proof surfaces but lack an investigation home, Case overview,
-  timelines, Sources/Artifacts views, research activity, task queue, question
+- **The server-rendered UI is intentionally narrow.** M1 adds a Case Brief,
+  Case Thread list, and Thread detail beside the credible Corkboard and
+  Lightbox proof surfaces, but there is still no full investigation home,
+  timeline, Sources/Artifacts view, research activity/task queue, question
   management, global navigation, responsive complex workflows, or generalized
   search. The reload-after-write JavaScript is appropriate for v1, but will
   constrain a richer agent/human collaborative shell.
 - **Lightbox is PDF-only.** It has no evidence-region coordinates, image/audio/
   video/data viewer, HTML-snapshot display, annotation, multi-artifact compare,
   or side-by-side revision view.
-- **Agent UX is tool-first rather than delegated-research-first.** MCP is safe
-  and bounded but requires the agent/user to select many individual calls. It
-  exposes no natural-language objective, investigation status, research brief,
-  evidence bundle, or progressive disclosure of next actions.
+- **Agent UX is tool-first rather than delegated-research-first.** M1 gives
+  MCP bounded Case Brief/Thread/Current-Read structure but still requires the
+  agent/user to select individual calls. It exposes no natural-language
+  objective, research planner, generalized evidence bundle, or progressive
+  delegation of next actions.
 - **Safety has solid local controls but no policy framework.** Approved hosts,
   byte caps, source-as-untrusted labeling, bounded reads, and human review
   gates are real. Missing are authenticated identity/authorization, sensitive
   case classification, PII/retention rules, collection-budget review, external
   tool permissions, publication workflow, and auditable policy decisions.
+  In particular, M1 Resolution acceptance is a UI/HTTP workflow with an
+  attributed actor string, not an authenticated human-authority decision;
+  withholding that operation from MCP is not a security boundary.
 
 ## Vision alignment matrix
 
@@ -460,8 +526,8 @@ blocker, not evidence that the tested feature set is absent.
 | OSINT integration | **NEW** | No generic connector/tool system or invocation provenance exists. |
 | Research memory | **NEW** | Existing receipts are fragments, not the durable investigation-memory model in the Vision. |
 | Distributed compute | **NEW** | Current job leasing is a prerequisite, not a worker pool or cooperative compute system. |
-| Application shell | **NEW** | Only Lightbox and Corkboard pages exist; no investigation-level shell or progressive-disclosure navigation exists. |
-| Agent UX | **REFACTOR** | Current MCP is safe but procedural; it needs intent/task-oriented delegation without losing bounded reads. |
+| Application shell | **EXTEND** | M1 adds a compact Case Brief and Thread surfaces beside Lightbox/Corkboard, but no full investigation shell or progressive-disclosure navigation exists. |
+| Agent UX | **REFACTOR** | M1 adds structural investigation tools, but MCP remains procedural and needs intent/task-oriented delegation without losing bounded reads. |
 | Safety model | **EXTEND** | Keep host policy/untrusted-content/review gates; add consequence-graded authorization, data policy, and tool governance. |
 | Tests | **KEEP** | Tests already enforce integrity and epistemic boundaries; expand fixtures/contracts alongside the new models. |
 | Deployment | **KEEP** | One image, two roles, Postgres, separate storage roots, and resource caps remain proportionate. |
@@ -502,6 +568,13 @@ High-risk areas:
   fingerprints encode idempotency and live historical receipts. Add new task
   and capability-run tables; do not overload `jobs.payload` into the sole
   canonical research plan or mutate past results.
+- M1 Thread state is work-state, not a mirror of Jobs, Thread Pulls, Thread
+  Watches, Watch Runs, feeds, or Scout history. Keep the eight M1 tables
+  additive and their Current Read/state/Resolution histories append-oriented;
+  do not bulk-convert legacy records into v2 semantics.
+- `Resolution.accepted_by` is attribution only. Do not promote it, or the
+  absence of an MCP acceptance tool, into an authorization claim before
+  authenticated Authority Decisions have an explicit design and audit trail.
 - Scout proposal materialization is explicitly atomic and approval-gated.
   Generalizing it must retain the distinction between discovery metadata,
   accepted collection scope, and acquired evidence.
@@ -532,9 +605,10 @@ changes; and boring deployment are all validated by the implementation and
 remain aligned with `docs/PRODUCT_CONSTITUTION.md`.
 
 The M0 through M4 ideas that became implementation are visible in migrations
-`0001`–`0010`, cases, test fixtures, and the modules above: exact evidence
+`0001`–`0011`, cases, test fixtures, and the modules above: exact evidence
 chain, Corkboard review, overnight feed/job spine, selective OCR, Thread Watch
-and Case compounding, and approval-gated Scout.
+and Case compounding, approval-gated Scout, and the additive M1 investigation
+spine.
 
 ### Superseded by the Constitution and Vision
 
@@ -617,11 +691,12 @@ a broad implementation sequence:
 **Build on this and substantially refactor it—do not start over.**
 
 `src/sourcery/intake.py`, `repository.py`, `ocr_artifacts.py`,
-`findings.py`, `jobs.py`, `corkboard.py`, and migrations `0001`–`0010` contain
-the difficult, test-backed evidence and provenance behaviors a reboot should
-inherit. Starting over would discard precise page citation, immutable originals,
-processing receipts, durable job recovery, canonical Findings, and
-evidence-reviewed hypotheses merely to obtain cleaner names.
+`findings.py`, `jobs.py`, `corkboard.py`, `investigations.py`, and migrations
+`0001`–`0011` contain the difficult, test-backed evidence, provenance, and M1
+work-history behaviors a reboot should inherit. Starting over would discard
+precise page citation, immutable originals, processing receipts, durable job
+recovery, canonical Findings, evidence-reviewed hypotheses, and the new
+additive Case/Thread spine merely to obtain cleaner names.
 
 The refactor should be evolutionary: introduce generalized investigation and
 artifact concepts alongside these proven PDF/case projections, then move new

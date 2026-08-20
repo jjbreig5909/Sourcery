@@ -1,5 +1,6 @@
 import os
 from datetime import datetime, timezone
+from hashlib import sha256
 
 import pytest
 from alembic import command
@@ -7,8 +8,21 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
+from m1_fixture import (
+    FDA_ASSET_SHA256,
+    FDA_DOCUMENT_ID,
+    FDA_PAGE_ID,
+    FEDERAL_REGISTER_CASE_ID,
+    FEDERAL_REGISTER_FINDING_ID,
+    FEDERAL_REGISTER_LEGACY_RECEIPT_IDS,
+    FTC_ASSET_SHA256,
+    FTC_DOCUMENT_ID,
+    FTC_PAGE_ID,
+    seed_federal_register_control,
+)
 from sourcery.config import get_settings
-from sourcery.models import Asset, Capture, Case, Document, Page, ProcessingRun, Source
+from sourcery.database import Database
+from sourcery.models import Asset, Capture, Case, Document, Finding, Job, Page, ProcessingRun, Source
 from sourcery.repository import Repository
 
 
@@ -255,7 +269,7 @@ def test_blank_database_upgrades_to_head_and_enables_pg_trgm(blank_database):
             )
         )
 
-    assert revision == "0010_collection_scout"
+    assert revision == "0011_m1_investigation_spine"
     assert extension_exists is True
     assert trigram_index_exists is True
 
@@ -370,3 +384,244 @@ def test_migration_downgrade_restores_legacy_statuses_and_keeps_extension(m0_dat
     }
     assert extension_exists is True
     assert trigram_index_exists is False
+
+
+def test_m1_migration_is_additive_from_a_populated_0010_schema(blank_database):
+    engine, config = blank_database
+    command.upgrade(config, "0010_collection_scout")
+    legacy_database = Database(engine.url.render_as_string(hide_password=False))
+    repository = Repository(legacy_database, base_url="http://sourcery.test")
+    control = seed_federal_register_control(legacy_database, base_url="http://sourcery.test")
+
+    receipt_locations = {
+        "processing_run": ("processing_runs", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["processing_run"]),
+        "corkboard": ("corkboards", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["corkboard"]),
+        "edge": ("corkboard_edges", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["edge"]),
+        "edge_proposal": ("edge_revision_proposals", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["edge_proposal"]),
+        "edge_decision": ("edge_revision_decisions", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["edge_decision"]),
+        "edge_evidence": ("edge_evidence_refs", "edgeevidence_federal_register_control"),
+        "thread_pull": ("thread_pulls", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["thread_pull"]),
+        "thread_watch": ("thread_watches", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["thread_watch"]),
+        "thread_watch_run": ("thread_watch_runs", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["thread_watch_run"]),
+        "source_feed": ("source_feeds", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["source_feed"]),
+        "scout_watch": ("source_scout_watches", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["scout_watch"]),
+        "collection_proposal": ("collection_proposals", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["collection_proposal"]),
+        "job": ("jobs", FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["job"]),
+        "finding_recheck_proposal": (
+            "finding_recheck_proposals",
+            FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["finding_recheck_proposal"],
+        ),
+        "finding_recheck_decision": (
+            "finding_recheck_decisions",
+            FEDERAL_REGISTER_LEGACY_RECEIPT_IDS["finding_recheck_decision"],
+        ),
+        "finding_recheck_evidence": ("finding_recheck_evidence_refs", "findingrecheckevidence_federal_register_control"),
+    }
+
+    def snapshot_legacy_values(connection):
+        return {
+            "case": connection.execute(
+                text(
+                    "SELECT id, slug, name, purpose, research_questions, source_policy "
+                    "FROM cases WHERE id = :case_id"
+                ),
+                {"case_id": FEDERAL_REGISTER_CASE_ID},
+            ).mappings().all(),
+            "pages": connection.execute(
+                text(
+                    "SELECT id, document_id, source_label, text, native_text, quality_status "
+                    "FROM pages WHERE id IN (:fda_page, :ftc_page) ORDER BY id"
+                ),
+                {"fda_page": FDA_PAGE_ID, "ftc_page": FTC_PAGE_ID},
+            ).mappings().all(),
+            "documents": connection.execute(
+                text(
+                    "SELECT id, capture_id, asset_sha256, title, status, page_count "
+                    "FROM documents WHERE id IN (:fda_document, :ftc_document) ORDER BY id"
+                ),
+                {"fda_document": FDA_DOCUMENT_ID, "ftc_document": FTC_DOCUMENT_ID},
+            ).mappings().all(),
+            "finding": connection.execute(
+                text(
+                    "SELECT id, content, path, status, citations, current_assessment, updated_at "
+                    "FROM findings WHERE id = :finding_id"
+                ),
+                {"finding_id": FEDERAL_REGISTER_FINDING_ID},
+            ).mappings().all(),
+            "assets": connection.execute(
+                text(
+                    "SELECT sha256, storage_path, byte_size, media_type FROM assets "
+                    "WHERE sha256 IN (:fda_asset, :ftc_asset) ORDER BY sha256"
+                ),
+                {"fda_asset": FDA_ASSET_SHA256, "ftc_asset": FTC_ASSET_SHA256},
+            ).mappings().all(),
+            "receipts": {
+                key: dict(
+                    connection.execute(
+                        text(f'SELECT * FROM "{table}" WHERE id = :record_id'),
+                        {"record_id": record_id},
+                    ).mappings().one()
+                )
+                for key, (table, record_id) in receipt_locations.items()
+            },
+            "coverage": repository.get_case_coverage(FEDERAL_REGISTER_CASE_ID),
+            "fda_search": repository.search_exact(
+                case_id=FEDERAL_REGISTER_CASE_ID,
+                phrase="lifecycle and marketing-submission recommendations",
+                limit=5,
+            ),
+            "ftc_search": repository.search_exact(
+                case_id=FEDERAL_REGISTER_CASE_ID,
+                phrase="competent and reliable evidence for automated accessibility compliance claims",
+                limit=5,
+            ),
+            "finding_bytes": control.finding_path.read_bytes(),
+        }
+
+    with engine.connect() as connection:
+        legacy_tables = set(inspect(engine).get_table_names()) - {"alembic_version"}
+        legacy_counts = {
+            table: connection.scalar(text(f'SELECT count(*) FROM "{table}"'))
+            for table in legacy_tables
+        }
+        legacy_values = snapshot_legacy_values(connection)
+
+    assert [result["page_id"] for result in legacy_values["fda_search"]] == [FDA_PAGE_ID]
+    assert [result["page_id"] for result in legacy_values["ftc_search"]] == [FTC_PAGE_ID]
+    assert sha256(legacy_values["finding_bytes"]).hexdigest() == (
+        "ea0fbdbfaa722b3d08554abfb3873919a12a69ed3e125a4f33d0dd73a325148a"
+    )
+
+    command.upgrade(config, "0011_m1_investigation_spine")
+    inspector = inspect(engine)
+    m1_tables = {
+        "case_sections",
+        "threads",
+        "thread_relations",
+        "thread_current_reads",
+        "thread_current_read_refs",
+        "resolutions",
+        "thread_state_changes",
+        "finding_contributions",
+    }
+    check_names = {
+        "case_sections": {"ck_case_sections_title_nonblank", "ck_case_sections_display_order"},
+        "threads": {
+            "ck_threads_not_self_parent",
+            "ck_threads_inquiry_nonblank",
+            "ck_threads_title_nonblank",
+            "ck_threads_state",
+            "ck_threads_display_order",
+        },
+        "thread_relations": {
+            "ck_thread_relations_distinct",
+            "ck_thread_relations_type",
+            "ck_thread_relations_rationale_nonblank",
+            "ck_thread_relations_created_by_nonblank",
+            "ck_thread_relations_retirement_fields",
+        },
+        "thread_current_reads": {
+            "ck_thread_current_reads_revision_number",
+            "ck_thread_current_reads_assessment_nonblank",
+            "ck_thread_current_reads_change_reason_nonblank",
+            "ck_thread_current_reads_actor_nonblank",
+        },
+        "thread_current_read_refs": {
+            "ck_thread_current_read_refs_exactly_one_target",
+            "ck_thread_current_read_refs_note_nonblank",
+            "ck_thread_current_read_refs_display_order",
+        },
+        "resolutions": {
+            "ck_resolutions_revision_number",
+            "ck_resolutions_supersession_fields",
+            "ck_resolutions_statement_nonblank",
+            "ck_resolutions_stop_reason_nonblank",
+            "ck_resolutions_accepted_by_nonblank",
+        },
+        "thread_state_changes": {
+            "ck_thread_state_changes_number",
+            "ck_thread_state_changes_prior_state",
+            "ck_thread_state_changes_new_state",
+            "ck_thread_state_changes_not_same",
+            "ck_thread_state_changes_initial",
+            "ck_thread_state_changes_waiting_fields",
+            "ck_thread_state_changes_resolution",
+            "ck_thread_state_changes_reason_nonblank",
+            "ck_thread_state_changes_actor_nonblank",
+        },
+        "finding_contributions": {
+            "ck_finding_contributions_display_order",
+            "ck_finding_contributions_note_nonblank",
+            "ck_finding_contributions_created_by_nonblank",
+            "ck_finding_contributions_withdrawal_fields",
+        },
+    }
+    index_names = {
+        "case_sections": {"ix_case_sections_case_order"},
+        "threads": {
+            "ix_threads_case_state_updated",
+            "ix_threads_case_section_order",
+            "ix_threads_case_parent_order",
+        },
+        "thread_relations": {
+            "ix_thread_relations_source_thread_id",
+            "ix_thread_relations_target_thread_id",
+            "uq_thread_relations_active_identity",
+        },
+        "thread_current_reads": {"ix_thread_current_reads_thread_revision"},
+        "thread_current_read_refs": {
+            "uq_thread_current_read_refs_page",
+            "uq_thread_current_read_refs_finding",
+            "ix_thread_current_read_refs_order",
+        },
+        "resolutions": {"ix_resolutions_thread_revision"},
+        "thread_state_changes": {"ix_thread_state_changes_thread_number"},
+        "finding_contributions": {
+            "uq_finding_contributions_active_thread",
+            "uq_finding_contributions_active_resolution",
+            "ix_finding_contributions_finding_order",
+            "ix_finding_contributions_thread_id",
+        },
+    }
+
+    assert m1_tables.issubset(set(inspector.get_table_names()))
+    for table in m1_tables:
+        assert inspector.get_columns(table)
+        assert check_names[table].issubset(
+            {constraint["name"] for constraint in inspector.get_check_constraints(table)}
+        )
+        assert index_names[table].issubset({index["name"] for index in inspector.get_indexes(table)})
+        with engine.connect() as connection:
+            assert connection.scalar(text(f'SELECT count(*) FROM "{table}"')) == 0
+    foreign_key_names = {
+        foreign_key["name"]
+        for table in ("threads", "thread_relations", "resolutions", "thread_state_changes", "finding_contributions")
+        for foreign_key in inspector.get_foreign_keys(table)
+    }
+    assert {
+        "fk_threads_case_section",
+        "fk_threads_case_parent",
+        "fk_thread_relations_case_source",
+        "fk_thread_relations_case_target",
+        "fk_resolutions_thread_basis_read",
+        "fk_resolutions_thread_supersedes",
+        "fk_thread_state_changes_thread_resolution",
+        "fk_finding_contributions_thread_resolution",
+    }.issubset(foreign_key_names)
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0011_m1_investigation_spine"
+        assert {
+            table: connection.scalar(text(f'SELECT count(*) FROM "{table}"'))
+            for table in legacy_tables
+        } == legacy_counts
+        assert snapshot_legacy_values(connection) == legacy_values
+
+    command.downgrade(config, "0010_collection_scout")
+    assert not (m1_tables & set(inspect(engine).get_table_names()))
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0010_collection_scout"
+        assert {
+            table: connection.scalar(text(f'SELECT count(*) FROM "{table}"'))
+            for table in legacy_tables
+        } == legacy_counts
+        assert snapshot_legacy_values(connection) == legacy_values

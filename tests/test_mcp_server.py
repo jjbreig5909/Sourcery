@@ -38,3 +38,53 @@ def test_reprocessing_is_the_only_bounded_ocr_write_tool():
     assert request_reprocessing.__doc__ == (
         "Request controlled OCR reprocessing for one Page; reason is required and force creates a new receipt."
     )
+
+
+def test_m1_tools_are_additive_and_keep_resolution_acceptance_off_mcp():
+    tools = mcp._tool_manager._tools
+
+    assert {
+        "get_case",
+        "get_case_brief",
+        "list_threads",
+        "get_thread",
+        "create_thread",
+        "append_thread_current_read",
+        "create_thread_relation",
+        "retire_thread_relation",
+        "get_finding_contributions",
+        "add_finding_contribution",
+        "withdraw_finding_contribution",
+    }.issubset(tools)
+    assert {
+        "accept_resolution",
+        "accept_thread_resolution",
+        "reopen_thread",
+        "transition_thread_state",
+        "transition_thread_condition",
+    }.isdisjoint(tools)
+    assert str(inspect.signature(server.create_case)) == (
+        "(name: str, purpose: str = '', research_questions: list[str] | None = None, "
+        "approved_hosts: list[str] | None = None) -> dict"
+    )
+    assert "auth" not in tools["create_thread"].description.lower()
+
+
+def test_create_case_preserves_explicit_legacy_empty_approved_hosts(monkeypatch):
+    received = {}
+
+    def record(**kwargs):
+        received.update(kwargs)
+        return {"case": kwargs}
+
+    monkeypatch.setattr(server.librarian, "create_case", record)
+
+    response = server.create_case(
+        name="M1 compatibility",
+        purpose="Legacy full call.",
+        research_questions=[],
+        approved_hosts=[],
+    )
+
+    assert response["case"]["name"] == "M1 compatibility"
+    assert received["source_policy"] == {"approved_hosts": []}

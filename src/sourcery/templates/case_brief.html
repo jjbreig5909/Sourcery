@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ brief.case.title }} · Sourcery</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/investigation.css') }}">
+</head>
+<body>
+  <header class="case-rail">
+    <div class="case-rail__inner">
+      <a class="wordmark" href="/cases/new">Sourcery · Investigation file</a>
+      <a href="/cases/{{ brief.case.id }}/threads">Open Threads lens →</a>
+    </div>
+  </header>
+  <main class="case-shell">
+    <section class="case-file">
+      <span class="case-file__tab">Case Brief</span>
+      <h1>{{ brief.case.title }}</h1>
+      {% if brief.case.purpose %}<p>{{ brief.case.purpose }}</p>{% else %}<p>This Case is ready for an inquiry. Add a Thread when there is a line worth following.</p>{% endif %}
+      <nav class="case-file__nav" aria-label="Case navigation">
+        <a href="/cases/{{ brief.case.id }}/threads">Threads</a>
+        {% for board in corkboards %}<a href="/corkboard/{{ board.id }}">{{ board.name }} Corkboard</a>{% endfor %}
+      </nav>
+    </section>
+
+    <div class="brief-grid">
+      <div class="brief-main">
+        <section class="panel" aria-labelledby="picture-heading">
+          <header class="panel__heading"><h2 id="picture-heading">Current picture</h2><p>What the Case currently says</p></header>
+          <div class="panel__body">
+            {% if brief.current_picture %}
+              {% for thread in brief.current_picture %}
+              <article class="read-card">
+                <h3><a href="/threads/{{ thread.id }}">{{ thread.title or thread.inquiry }}</a><span class="state-chip {{ thread.state }}">{{ thread.state }}</span></h3>
+                <p>{{ thread.current_read.assessment }}</p>
+                {% if thread.current_read.uncertainty_summary %}<p class="muted">Limit: {{ thread.current_read.uncertainty_summary }}</p>{% endif %}
+                {% if thread.current_read.references %}<ul class="read-card__refs">
+                  {% for ref in thread.current_read.references %}
+                    {% if ref.target_type == 'page' %}<li><a href="{{ ref.lightbox_url }}">{{ ref.document_title }} · page {{ ref.source_label }}</a></li>{% else %}<li><a href="/api/findings/{{ ref.finding_id }}/contributions">Finding: {{ ref.finding.title }}</a></li>{% endif %}
+                  {% endfor %}
+                </ul>{% endif %}
+              </article>
+              {% endfor %}
+            {% else %}
+              <p class="empty">No Current Reads yet. Create a Thread when you have a question, discrepancy, lead, or useful hunch to follow.</p>
+            {% endif %}
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="findings-heading">
+          <header class="panel__heading"><h2 id="findings-heading">Important Findings</h2><p>Linked legacy narratives</p></header>
+          <div class="panel__body">
+            {% if brief.important_findings %}
+              {% for finding in brief.important_findings %}
+              <article class="finding-entry">
+                <span class="legacy-label">Legacy status · {{ finding.legacy_status }}</span>
+                <h3><a href="/api/findings/{{ finding.id }}/contributions">{{ finding.title }}</a></h3>
+                <p>{{ finding.current_assessment }}</p>
+                {% for contribution in finding.contributions %}<p><a href="/threads/{{ contribution.thread_id }}">{{ contribution.thread_title or 'Contributing Thread' }}</a> · {{ contribution.contribution_note }}</p>{% endfor %}
+              </article>
+              {% endfor %}
+            {% else %}<p class="empty">No Finding has been deliberately linked to this Case's Thread work.</p>{% endif %}
+          </div>
+        </section>
+      </div>
+
+      <aside class="brief-aside">
+        <section class="panel" aria-labelledby="active-heading">
+          <header class="panel__heading"><h2 id="active-heading">Most active Threads</h2></header>
+          <div class="panel__body"><ul class="compact-list">
+            {% for thread in brief.most_active_threads %}<li><h3><a href="/threads/{{ thread.id }}">{{ thread.title or thread.inquiry }}</a></h3>{% if thread.current_read %}<p>{{ thread.current_read.next_move or thread.current_read.assessment }}</p>{% endif %}</li>{% else %}<li><p class="empty">No active Thread currently has a useful next move.</p></li>{% endfor %}
+          </ul></div>
+        </section>
+
+        <section class="panel needs-you" aria-labelledby="needs-heading">
+          <header class="panel__heading"><h2 id="needs-heading">Needs you</h2></header>
+          <div class="panel__body"><ul class="compact-list">
+            {% for thread in brief.needs_you %}<li><h3><a href="/threads/{{ thread.id }}">{{ thread.title or thread.inquiry }}</a></h3>{% if thread.waiting_details %}<p>{{ thread.waiting_details.requested_input }}</p><p>{{ thread.waiting_details.decline_consequence }}</p>{% endif %}</li>{% else %}<li><p class="empty">Nothing needs a decision, access grant, clarification, or source from you right now.</p></li>{% endfor %}
+          </ul></div>
+        </section>
+
+        <section class="panel" aria-labelledby="coverage-heading">
+          <header class="panel__heading"><h2 id="coverage-heading">Evidence scope</h2></header>
+          <div class="panel__body coverage"><p><strong>{{ brief.coverage.searchable_pages }} searchable</strong> of {{ brief.coverage.known_pages }} known Pages.</p><p>{{ brief.coverage.absence_qualification }}</p></div>
+        </section>
+
+        {% if corkboards %}<section class="panel" aria-labelledby="boards-heading"><header class="panel__heading"><h2 id="boards-heading">Corkboards</h2></header><div class="panel__body board-links">{% for board in corkboards %}<a href="/corkboard/{{ board.id }}">{{ board.name }}</a>{% endfor %}</div></section>{% endif %}
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

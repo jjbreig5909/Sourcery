@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>New Case · Sourcery</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/investigation.css') }}">
+</head>
+<body>
+  <main class="creation-card">
+    <p class="eyebrow">Sourcery · New investigation</p>
+    <h1>Start with the thing that keeps tugging at you.</h1>
+    <p>A Case needs only a title. You can add sources, structure, and rigor as the investigation earns them.</p>
+    <form data-case-create>
+      <label for="case-title">Case title</label>
+      <input id="case-title" name="title" maxlength="300" required autofocus placeholder="What is going on with…">
+      <button class="primary-action" type="submit">Open Case</button>
+      <p class="form-status" data-form-status role="status" aria-live="polite"></p>
+    </form>
+  </main>
+  <script>
+    const form = document.querySelector('[data-case-create]');
+    const status = document.querySelector('[data-form-status]');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = form.querySelector('button');
+      button.disabled = true;
+      status.textContent = '';
+      try {
+        const response = await fetch('/api/cases', {
+          method: 'POST',
+          headers: {'content-type': 'application/json'},
+          body: JSON.stringify({title: form.title.value}),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.detail || 'Case could not be created.');
+        window.location.assign(`/cases/${payload.case.id}`);
+      } catch (error) {
+        status.textContent = error.message;
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

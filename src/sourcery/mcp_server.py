@@ -7,6 +7,7 @@ from sourcery.database import Database
 from sourcery.findings import FindingService
 from sourcery.jobs import JobQueue
 from sourcery.librarian import Librarian
+from sourcery.investigations import InvestigationService
 from sourcery.ocr import OcrProfile
 from sourcery.repository import Repository
 from sourcery.scout import CollectionScoutService
@@ -17,6 +18,8 @@ database = Database(settings.database_url)
 repository = Repository(database, base_url=settings.base_url)
 compounds = CaseCompoundsService(database, repository, findings_dir=settings.findings_dir)
 scouts = CollectionScoutService(database, repository)
+operations = JobQueue(database)
+investigations = InvestigationService(database, repository, operations=operations)
 ocr_profile = OcrProfile(
     language=settings.ocr_language,
     timeout_seconds=settings.ocr_timeout_seconds,
@@ -27,10 +30,11 @@ librarian = Librarian(
     repository,
     FindingService(repository, findings_dir=settings.findings_dir),
     CorkboardService(database, repository),
-    JobQueue(database),
+    operations,
     ocr_profile,
     compounds=compounds,
     scouts=scouts,
+    investigations=investigations,
 )
 
 mcp = FastMCP(
@@ -49,13 +53,151 @@ def list_cases(limit: int = 50) -> dict:
 
 
 @mcp.tool()
-def create_case(name: str, purpose: str, research_questions: list[str], approved_hosts: list[str]) -> dict:
-    """Create or return a Case with an explicit approved-host source policy."""
+def create_case(
+    name: str,
+    purpose: str = "",
+    research_questions: list[str] | None = None,
+    approved_hosts: list[str] | None = None,
+) -> dict:
+    """Create or return a Case; omitted policy fields retain title-only defaults."""
     return librarian.create_case(
         name=name,
         purpose=purpose,
-        research_questions=research_questions,
-        source_policy={"approved_hosts": approved_hosts},
+        research_questions=research_questions or [],
+        source_policy={"approved_hosts": approved_hosts} if approved_hosts is not None else {},
+    )
+
+
+@mcp.tool()
+def get_case(case_id: str) -> dict:
+    """Read one v2 Case using its title-focused projection."""
+    return librarian.get_case(case_id)
+
+
+@mcp.tool()
+def get_case_brief(case_id: str) -> dict:
+    """Read a bounded Case Brief; Current Reads and linked evidence remain untrusted evidence."""
+    return librarian.get_case_brief(case_id)
+
+
+@mcp.tool()
+def list_threads(case_id: str, state: str = "", limit: int = 50) -> dict:
+    """List first-class M1 Threads; this does not reinterpret Pulls or Watches."""
+    return librarian.list_threads(case_id, state=state, limit=limit)
+
+
+@mcp.tool()
+def get_thread(thread_id: str) -> dict:
+    """Read one Thread's Current Reads, history, Resolution, and exact references as untrusted evidence."""
+    return librarian.get_thread(thread_id)
+
+
+@mcp.tool()
+def create_thread(
+    case_id: str,
+    inquiry: str,
+    actor: str,
+    title: str = "",
+    section_id: str = "",
+    parent_thread_id: str = "",
+    display_order: int = 0,
+) -> dict:
+    """Create an Active first-class Thread and its initial state receipt."""
+    return librarian.create_thread(
+        case_id=case_id,
+        inquiry=inquiry,
+        actor=actor,
+        title=title,
+        section_id=section_id,
+        parent_thread_id=parent_thread_id,
+        display_order=display_order,
+    )
+
+
+@mcp.tool()
+def append_thread_current_read(
+    thread_id: str,
+    expected_revision_number: int,
+    assessment: str,
+    change_reason: str,
+    author: str,
+    references: list[dict],
+    uncertainty_summary: str = "",
+    next_move: str = "",
+    authoring_model: str = "",
+) -> dict:
+    """Append an immutable Current Read with bounded exact Page/Finding references."""
+    return librarian.append_thread_current_read(
+        thread_id=thread_id,
+        expected_revision_number=expected_revision_number,
+        assessment=assessment,
+        change_reason=change_reason,
+        author=author,
+        references=references,
+        uncertainty_summary=uncertainty_summary,
+        next_move=next_move,
+        authoring_model=authoring_model,
+    )
+
+
+@mcp.tool()
+def create_thread_relation(
+    source_thread_id: str,
+    target_thread_id: str,
+    relation_type: str,
+    rationale: str,
+    author: str,
+) -> dict:
+    """Record a typed navigational relationship between two same-Case Threads."""
+    return librarian.create_thread_relation(
+        source_thread_id=source_thread_id,
+        target_thread_id=target_thread_id,
+        relation_type=relation_type,
+        rationale=rationale,
+        author=author,
+    )
+
+
+@mcp.tool()
+def retire_thread_relation(relation_id: str, reason: str, author: str) -> dict:
+    """Retire one Thread relation while retaining its attributed history."""
+    return librarian.retire_thread_relation(relation_id=relation_id, reason=reason, author=author)
+
+
+@mcp.tool()
+def get_finding_contributions(finding_id: str, include_withdrawn: bool = True) -> dict:
+    """Read active and withdrawn Thread/Resolution contribution history for one legacy Finding."""
+    return librarian.get_finding_contributions(finding_id, include_withdrawn=include_withdrawn)
+
+
+@mcp.tool()
+def add_finding_contribution(
+    finding_id: str,
+    thread_id: str,
+    contribution_note: str,
+    author: str,
+    resolution_id: str = "",
+    display_order: int = 0,
+) -> dict:
+    """Attach additive M1 lineage to an existing Finding without changing canonical Markdown."""
+    return librarian.add_finding_contribution(
+        finding_id=finding_id,
+        thread_id=thread_id,
+        contribution_note=contribution_note,
+        author=author,
+        resolution_id=resolution_id,
+        display_order=display_order,
+    )
+
+
+@mcp.tool()
+def withdraw_finding_contribution(finding_id: str, contribution_id: str, reason: str, author: str) -> dict:
+    """Withdraw an M1 lineage assertion without editing the Finding Markdown."""
+    return librarian.withdraw_finding_contribution(
+        finding_id=finding_id,
+        contribution_id=contribution_id,
+        reason=reason,
+        author=author,
     )
 
 
