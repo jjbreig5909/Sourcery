@@ -1,276 +1,360 @@
 # Sourcery Documentation Map
 
+**Status:** Canonical project index
+
 ## Purpose
 
-This document identifies the documentation Sourcery may require as the product develops.
+This document identifies the documentation Sourcery has or may require as the product develops.
 
-It is a map, not a checklist.
+It is a map, not a mandate to create every imaginable document.
 
-Documents should be created when they are needed to make a decision, preserve important knowledge, coordinate implementation, or prevent repeated research.
+Create documentation when it settles a consequential meaning or decision, preserves implementation truth, coordinates work, or prevents the project from repeatedly reopening the same question. Consolidate related topics when that produces a clearer project.
 
-Sourcery should not accumulate documentation merely because a comprehensive documentation architecture can be imagined.
+The repository is the canonical shared memory between product work, research, implementation, and future agents.
 
-Related topics should be consolidated when that produces a clearer project.
+## Canonical reading order
 
----
+When the documents exist, read them in this order:
 
-# Tier 0 — Canonical Foundation
+1. `docs/PRODUCT_CONSTITUTION.md`
+2. `docs/VISION.md`
+3. `docs/INVESTIGATION_DOMAIN_MODEL.md`
+4. `docs/EVIDENCE_AND_PROVENANCE.md`
+5. `docs/CLAIMS_CONFIDENCE_AND_CONTRADICTION.md`
+6. `docs/UX_AND_INFORMATION_ARCHITECTURE.md`
+7. `docs/RESEARCH_MEMORY.md`
+8. `docs/AUTONOMOUS_RESEARCH_ARCHITECTURE.md`
+9. `docs/REFERENCE_INVESTIGATIONS.md`
+10. relevant Architecture Decision Records
+11. `docs/CURRENT_STATE.md`
+12. `docs/DOCUMENTATION_MAP.md`
+13. `docs/Sourcery_Pro_Dossier.md`
+14. `sourcery-final-prd.md` as historical context only
+15. the actual code and tests as implementation truth
 
-These documents define what Sourcery is and should remain small enough to read regularly.
+`docs/FOUNDATION_F0_REVIEW.md` records the F0 reconciliation and exit decision. It is a decision snapshot, not a document that outranks the canonical design it reviewed.
 
-## VISION.md
+Newer canonical documents supersede older design assumptions. Conflicts must be surfaced and resolved explicitly rather than silently blended.
 
-Defines the problem, product thesis, intended capabilities, long-term direction, and what Sourcery is not.
+## Document status vocabulary
 
-Status: Required now.
+Use a small status vocabulary:
 
-## PRODUCT_CONSTITUTION.md
+- **Canonical** — controls the product or architecture topic until superseded.
+- **Current-state** — describes implementation truth at a stated revision or date and must be refreshed as the code changes.
+- **Decision record** — records a bounded decision, rationale, alternatives, and consequences.
+- **Supporting research** — informs decisions but is not canonical law.
+- **Historical** — retained for context and provenance; does not control current design.
+- **Proposed** — a draft not yet accepted as canonical.
+
+Canonical status does not mean immutable forever. It means changes should be deliberate and conflicts should be visible.
+
+## Foundation F0 — meaning of the product
+
+These documents settle what Sourcery means before roadmap and implementation planning.
+
+### `PRODUCT_CONSTITUTION.md`
 
 Defines durable product, investigative, UX, autonomy, and engineering principles.
 
-Status: Required now.
+**Status:** Canonical.
 
-## CURRENT_STATE.md
+### `VISION.md`
 
-Describes the implementation that actually exists and evaluates its alignment with the current vision.
+Defines the problem, product thesis, intended experience, long-term capabilities, and what Sourcery is not.
 
-Status: Required now and periodically refreshed.
+It describes the flow of investigation without turning Evidence into a lifecycle object.
 
-## DOCUMENTATION_MAP.md
+**Status:** Canonical.
 
-Defines what project documentation exists or may eventually be required.
+### `INVESTIGATION_DOMAIN_MODEL.md`
 
-Status: Required now.
+Defines the user-facing Case → Thread → Resolution/Finding grammar and the smallest robust internal model needed to make it trustworthy.
 
-## ROADMAP.md
+It also defines which concepts are first-class, typed Claims, supporting structures, or projections.
 
-Defines only the currently understood delivery sequence and next meaningful milestones.
+**Status:** Canonical.
 
-It should not attempt to predict the entire product.
+### `EVIDENCE_AND_PROVENANCE.md`
 
-Status: Create after the reboot architecture has been reviewed.
+Defines Artifact identity, immutable acquisition, Versions, Representations, exact media-aware Anchors, provenance, processing and tool lineage, time, source ancestry, Coverage Snapshots, Evidence Relationships, and compatibility with the existing PDF/Page kernel.
 
----
+**Status:** Canonical.
 
-# Tier 1 — Core Design
+### `CLAIMS_CONFIDENCE_AND_CONTRADICTION.md`
 
-These documents should exist before their associated architecture becomes difficult to change.
+Defines Observations, Source Assertions, Analytic Claims, hypotheses, attribution, support, contradiction, limitation, context, uncertainty, source quality, directness, independence, analytic confidence, coverage, competing explanations, and correction.
 
-## INVESTIGATION_DOMAIN_MODEL.md
+**Status:** Canonical.
 
-Defines the shared vocabulary and relationships between concepts such as:
+### `UX_AND_INFORMATION_ARCHITECTURE.md`
 
-Case, EvidenceArtifact, Source, Capture, Entity, Observation, Claim, Lead, Question, Hypothesis, Relationship, Finding, ResearchRun, ToolInvocation, and ResearchTask.
+Defines the Case Brief, primary Case lenses, Thread experience, progressive disclosure, Finding lineage, Timeline semantics, and the role of Corkboard and evidence inspection.
 
-Status: Defined; refine before the associated implementation is difficult to change.
+**Status:** Canonical.
 
-## EVIDENCE_AND_PROVENANCE.md
+### `RESEARCH_MEMORY.md`
 
-Defines evidence identity, source lineage, derived artifacts, citations, preservation, authenticity metadata, and reproducibility.
+Defines the durable research ledger, Case knowledge, Current Reads, contextual recall, cross-Thread and cross-Case memory, correction history, and derived projections.
 
-Status: High priority.
+**Status:** Canonical.
 
-## CLAIMS_CONFIDENCE_AND_CONTRADICTION.md
+### `AUTONOMOUS_RESEARCH_ARCHITECTURE.md`
 
-Defines how Sourcery represents direct evidence, attribution, inference, uncertainty, corroboration, contradiction, limiting evidence, and confidence.
+Defines the tractor principle, Research Runs, bounded autonomy, Research Run versus Job, stopping, Waiting, escalation, authority, passive work, shared memory, resilience, and least-agent behavior.
 
-Status: High priority.
+**Status:** Canonical at the foundation level. Detailed action permissions and tool security remain implementation-adjacent documents.
 
-## INVESTIGATION_METHODOLOGY.md
+### `REFERENCE_INVESTIGATIONS.md`
 
-Documents the research methodology Sourcery should encourage or automate, informed by OSINT, investigative journalism, intelligence analysis, scientific falsification, and related disciplines.
+Defines the Federal Register, JFK, Boeing 737 MAX / MCAS, Microsoft–Activision, and Epstein Cases as architectural, product, epistemic, safety, and compatibility stress tests.
 
-Status: Research-backed; high priority before substantial autonomy.
+**Status:** Canonical portfolio; fixture details evolve as capabilities and failures emerge.
 
-## AUTONOMOUS_RESEARCH_ARCHITECTURE.md
+### `FOUNDATION_F0_REVIEW.md`
 
-Defines how Sourcery plans, executes, evaluates, continues, pauses, resumes, and records autonomous investigations.
+Records the canonical consistency review, resolved ambiguities, compatibility constraints, reference-case validation, exit criteria, F0 verdict, and next phase.
 
-Status: Defined; refine alongside the action-and-permission model before broad OSINT autonomy.
+**Status:** Decision record.
 
-## AGENT_ACTION_AND_PERMISSION_MODEL.md
+## Implementation truth and supporting context
 
-Defines actions agents may perform, risk classes, approval boundaries, budgets, and human-in-the-loop transitions.
+### `CURRENT_STATE.md`
 
-Status: High priority before broad OSINT autonomy.
+Describes the implementation that actually exists and evaluates its alignment with the canonical product direction.
 
-## OSINT_CAPABILITY_CATALOG.md
+It must distinguish implemented behavior from planned behavior and identify the branch, revision, and validation basis where practical.
 
-Maintains the landscape of investigative capabilities available to Sourcery.
+**Status:** Current-state; periodically refresh.
 
-This should include tools, MCP servers, APIs, public databases, registries, archives, search systems, and specialized sources.
+### `DOCUMENTATION_MAP.md`
 
-Each entry should identify what capability it provides rather than merely listing software.
+Defines project documentation, precedence, status, and creation rules.
 
-Status: Research-backed and continuously evolving.
+**Status:** Canonical project index.
 
-## SYSTEM_ARCHITECTURE.md
+### `Sourcery_Pro_Dossier.md`
 
-Defines major services/modules, boundaries, persistent state, queues, workers, external integrations, and deployment topology.
+Provides independent research, critique, prior art, and recommendations that informed F0.
 
-Status: Update when v2 architecture is settled.
+It is not canonical law. Accepted decisions are restated in canonical documents.
 
-## UX_AND_INFORMATION_ARCHITECTURE.md
+**Status:** Supporting research.
 
-Defines the main product surfaces, navigation model, progressive disclosure strategy, and relationship between Cases, research, evidence, Corkboard, Findings, agents, and sources.
+### `sourcery-final-prd.md`
 
-Status: Defined; refine before substantial UI redevelopment.
+Preserves the original document-first product design and implemented milestone context.
 
----
+Its proven evidence-kernel ideas remain valuable, but its agent-first, Findings-only memory, two-screen UX, and instruction-enforced rigor assumptions are superseded where newer canonical documents conflict.
 
-# Tier 2 — Capability Design
+**Status:** Historical.
 
-Create these as implementation approaches the capability.
+## Next phase — roadmap and implementation architecture
 
-## ARTIFACT_AND_INGESTION_ARCHITECTURE.md
+These documents should be created or revised before structural implementation begins.
 
-Defines support for documents, webpages, API records, structured datasets, images, audio/video, archives, and OSINT outputs.
+### `ROADMAP.md`
 
-Includes normalization and artifact lifecycle.
+Defines the currently justified v2 delivery sequence, milestone gates, reference-investigation validation, and deliberate deferrals.
 
-## SEARCH_AND_RETRIEVAL.md
+It should not predict the entire future product or reproduce the historical PRD's milestone plan without re-deriving it.
 
-Defines lexical search, fuzzy search, semantic retrieval, metadata search, graph traversal, ranking, duplicate collapse, contextual expansion, and evaluation.
+**Status:** Immediate next deliverable after F0.
 
-## ENTITY_RESOLUTION_AND_GRAPH.md
+### `SYSTEM_ARCHITECTURE.md`
 
-Defines entities, mentions, aliases, identity confidence, merges, splits, relationships, and knowledge-graph behavior.
+Defines major modules and boundaries, authoritative state, storage, APIs, workers, tool providers, projections, deployment topology, and evolutionary mapping from the current implementation.
 
-## RESEARCH_MEMORY.md
+**Status:** Revise during roadmap and implementation planning, after initial additive slices are understood.
 
-Defines what Sourcery remembers across investigations, including prior searches, investigated questions, leads, failed hypotheses, Findings, corrections, and research runs.
+### `COMPATIBILITY_AND_MIGRATION_INVARIANTS.md`
 
-Status: Defined; refine before the ledger and retrieval projections become difficult to change.
+May be a standalone document or a focused section of `ROADMAP.md` and `SYSTEM_ARCHITECTURE.md`.
 
-## RESEARCH_PLANNING_AND_STOPPING.md
+It records the current identifiers, routes, receipts, files, database behavior, APIs, and tests that v2 must preserve while adding new concepts.
 
-Defines task decomposition, research budgets, diminishing returns, stopping rules, escalation, and resumability.
+**Status:** Required before the first schema migration. Avoid a separate document if an existing canonical home is clearer.
 
-## TOOL_AND_MCP_INTEGRATION.md
+### Architecture Decision Records
 
-Defines the common contract through which Sourcery discovers, describes, authorizes, invokes, records, and evaluates external tools.
+Use short ADRs for consequential choices after alternatives are examined.
 
-## WEB_CAPTURE_AND_ARCHIVAL.md
+Likely early ADR topics include:
 
-Defines webpage preservation, snapshots, hashes, timestamps, WARC/WACZ or equivalent capture, historical versions, and disappearing sources.
+- Artifact identity and Case association around the existing Document/Page model;
+- structured Finding lineage while retaining canonical Markdown and atomic DB caching;
+- Claim revision and authority-decision persistence;
+- Research Run, Job, and research-ledger boundaries;
+- generalized Anchor representation and compatibility; and
+- application-shell evolution around existing Lightbox and Corkboard.
 
-## DISTRIBUTED_COMPUTE_AND_RESOURCE_GOVERNOR.md
+Do not prewrite ADRs as rationalizations for an implementation choice that has not been evaluated.
 
-Defines Jefflix as primary runtime and the mechanism for recruiting trusted machines as transient workers.
+## Core design required before its capability
 
-Includes capabilities, leases, interruption, priorities, Plex protection, gaming/workload priority, and compute budgets.
+Create or finalize these documents when implementation approaches the relevant capability.
 
-## MODEL_ROUTING.md
+### `INVESTIGATION_METHODOLOGY.md`
 
-Defines which work belongs to deterministic software, local models, frontier models, specialist models, or human review.
+Defines the research behavior Sourcery should encourage or automate, informed by OSINT, investigative journalism, intelligence analysis, source criticism, scientific falsification, and correction practice.
 
-## INVESTIGATION_WORKSPACE_UX.md
+**Status:** Required before substantial autonomous analytic work. F0 has settled the durable objects and invariants it will act upon.
 
-Defines the primary interactive experience for starting, understanding, and continuing an investigation.
+### `AGENT_ACTION_AND_PERMISSION_MODEL.md`
 
-## CORKBOARD_AND_RELATIONSHIP_UX.md
+Defines capabilities, risk classes, approval thresholds, budgets, credentials, data release, sensitive-person behavior, destructive actions, communication, publication, and policy decisions.
 
-Defines graph interaction, relationship states, lenses, progressive disclosure, proof inspection, and protection against graph-hairball failure.
+**Status:** Required before broad live OSINT autonomy or privileged tools. Not a blocker to roadmap planning or low-risk local prototype work.
 
-## EVIDENCE_VIEWER_UX.md
+### `TOOL_AND_MCP_INTEGRATION.md`
 
-Defines Lightbox or its successor, source inspection, extracted text, highlights, provenance, context, processing warnings, and citation navigation.
+Defines the trusted capability registry, typed inputs and outputs, invocation receipts, provider trust, least-privilege credentials, network policy, data-release policy, raw-output preservation, and MCP's role as transport rather than authority.
 
-## AGENT_ACTIVITY_UX.md
+**Status:** Required before generalized external-tool invocation.
 
-Defines how autonomous work, discoveries, pending decisions, research plans, background activity, and results are shown without exposing unnecessary internal machinery.
+### `ARTIFACT_AND_INGESTION_ARCHITECTURE.md`
 
-## DESIGN_SYSTEM_AND_INTERACTION_PRINCIPLES.md
+Defines implementation contracts for documents, webpages, API records, structured datasets, images, audio/video, archives, email, manual material, and tool outputs using the canonical Artifact model.
 
-Defines visual language, typography, spacing, motion, density, interaction patterns, personality, and implementation guidance required to maintain “Complex investigation. Simple interaction.”
+**Status:** Create before the first non-PDF ingestion milestone.
 
----
+### `WEB_CAPTURE_AND_ARCHIVAL.md`
 
-# Tier 3 — Assurance and Operations
+Defines webpage preservation profiles, snapshots, request and response records, DOM and screenshots, WARC/WACZ where justified, selector stability, historical versions, quality review, and disappearing sources.
 
-Create or expand these as Sourcery becomes more autonomous and dependable.
+**Status:** Create before broad browser acquisition.
 
-## RESEARCH_ETHICS_PRIVACY_AND_SAFETY.md
+### `ENTITY_RESOLUTION_AND_GRAPH.md`
 
-Defines responsible investigation, handling of private individuals, sensitive information, harmful amplification, publication boundaries, and ethical source usage.
+Defines Mentions, candidate matches, positive/negative/uncertain decisions, clusters, aliases, splits, reversal, provenance, temporal identity, relationship Claims, and graph projections.
 
-## SECURITY_AND_SECRETS.md
+**Status:** Create before generalized entity resolution or graph expansion becomes difficult to change.
 
-Defines credentials, API keys, external-tool isolation, hostile-source handling, permissions, and network boundaries.
+### `SEARCH_AND_RETRIEVAL.md`
 
-## TESTING_AND_EVALUATION.md
+Defines lexical, exact, fuzzy, semantic, metadata, entity, temporal, graph, duplicate-aware, and context-expansion retrieval plus evaluation.
 
-Defines unit/integration testing plus investigation-oriented evaluation including retrieval fixtures, provenance checks, entity-resolution tests, research-agent evaluation, and UX acceptance criteria.
+**Status:** Create when v2 retrieval behavior extends beyond current Page search or when a measured problem requires a new projection.
 
-## OPERATIONS_AND_RECOVERY.md
+### `RESEARCH_PLANNING_AND_STOPPING.md`
 
-Defines deployment, upgrades, monitoring, backups, restore procedures, storage integrity, worker failure behavior, and recovery.
+Refines decomposition, effort allocation, diminishing returns, source-class expectations, stopping, standing work, and evaluation beyond the foundation's Research Run contract.
 
-## CAPABILITY_MATRIX.md
+**Status:** Create before broad autonomous research planning.
 
-Tracks what Sourcery currently supports, what is experimental, what is planned, and what is intentionally unsupported.
+### `MODEL_ROUTING.md`
 
-## REFERENCE_INVESTIGATIONS.md
+Defines which evaluated task classes belong to deterministic software, local models, frontier models, specialist models, or human review.
 
-Defines representative Cases used to evaluate Sourcery.
+**Status:** Create when more than one meaningful model route exists.
 
-These should cover small clean investigations, large messy corpora, scanned material, live OSINT research, contradictory evidence, entity-resolution ambiguity, and autonomous research.
+### `DISTRIBUTED_COMPUTE_AND_RESOURCE_GOVERNOR.md`
 
-Status: Defined; expand fixtures as real failures and capabilities emerge.
+Defines Jefflix authority, transient workers, capabilities, leases, heartbeats, checkpoints, cancellation, priorities, preemption, Plex protection, and resource budgets.
 
-## ARCHITECTURE_DECISION_RECORDS/
+**Status:** Create when a real second worker or measured resource contention earns the complexity.
 
-Stores short, durable records of consequential architectural decisions and why they were made.
+## Capability and experience design
 
-Use ADRs instead of repeatedly rewriting architecture documents for individual decisions.
+Create these as the product reaches the associated implementation.
 
----
+### `INVESTIGATION_WORKSPACE_UX.md`
 
-# Documentation Ownership
+Refines Case creation, orientation, Brief, Threads, meaningful changes, and continuing an investigation.
+
+### `CORKBOARD_AND_RELATIONSHIP_UX.md`
+
+Defines Corkboard's hypothesis-workbench role, graph interaction, relationship Claims, lenses, proof inspection, and protection against hairballs and visual overclaiming.
+
+### `EVIDENCE_VIEWER_UX.md`
+
+Defines Lightbox or its successor across PDFs, HTML, data, images, audio, video, exact Anchors, provenance, processing warnings, comparison, and citation navigation.
+
+### `AGENT_ACTIVITY_UX.md`
+
+Defines how Research Runs, discoveries, blocked work, proposals, failures, and decisions appear without exposing unnecessary machinery or agent theater.
+
+### `DESIGN_SYSTEM_AND_INTERACTION_PRINCIPLES.md`
+
+Defines visual language, typography, spacing, motion, density, personality, accessibility, and implementation guidance required to maintain “Complex investigation. Simple interaction.”
+
+These may remain sections of one broader UX specification if that is clearer than separate documents.
+
+## Assurance, safety, and operations
+
+### `RESEARCH_ETHICS_PRIVACY_AND_SAFETY.md`
+
+Defines purpose binding, private-person and victim handling, sensitive information, harmful amplification, collection proportionality, retention, export, publication, correction, and responsible source use.
+
+**Status:** Required before the Epstein fixture or broad sensitive-person research.
+
+### `SECURITY_AND_SECRETS.md`
+
+Defines identity, authorization, credentials, external-tool isolation, hostile-source handling, parser and browser sandboxing, network boundaries, egress, and incident handling.
+
+**Status:** Required before generalized browsing, privileged connectors, or remote workers.
+
+### `TESTING_AND_EVALUATION.md`
+
+Defines unit and integration testing plus investigation-oriented evaluation for retrieval, citation, provenance, coverage, Claims, identity, contradiction, Research Runs, authority, safety, and UX.
+
+It should operationalize the reference investigations without replacing their product purpose.
+
+### `OPERATIONS_AND_RECOVERY.md`
+
+Defines deployment, upgrades, monitoring, backups, restore, storage integrity, worker failure, durable-run recovery, and disaster response.
+
+### `CAPABILITY_MATRIX.md`
+
+Tracks implemented, experimental, planned, and intentionally unsupported behavior.
+
+Use it as a current-state aid, not a substitute for ROADMAP or architecture.
+
+## Documentation ownership
 
 Different work benefits from different tools.
 
-Chat/Product work is best suited to:
+Chat and product work are best suited to:
 
-- Vision
-- Product Constitution
-- product decisions
-- UX philosophy
-- synthesis across competing options
+- Vision;
+- Product Constitution;
+- product and epistemic decisions;
+- UX philosophy;
+- foundation reconciliation; and
+- synthesis across competing options.
 
-Pro research is best suited to:
+Research is best suited to:
 
-- Investigation Methodology
-- OSINT capability research
-- external-tool and data-source research
-- prior-art analysis
-- security/ethics research
-- difficult architectural research
-- independent critique of major designs
+- Investigation Methodology;
+- OSINT capability and source research;
+- prior-art analysis;
+- security, ethics, and legal research;
+- difficult architectural research; and
+- independent critique.
 
-Codex is best suited to:
+Codex and implementation work are best suited to:
 
-- Current State
-- implementation-derived architecture documentation
-- API/tool contracts
-- migration documentation
-- tests and evaluation harness documentation
-- deployment/runbooks
-- ADRs created alongside implementation
+- Current State;
+- implementation-derived architecture;
+- schema and API mapping;
+- migrations;
+- compatibility tests;
+- deployment and runbooks; and
+- ADRs created alongside actual decisions.
 
-The repository is the canonical shared memory between all of them.
+These are responsibility strengths, not hard silos. The repository remains the common authority.
 
----
-
-# Creation Rule
+## Creation rule
 
 Before creating a new document, ask:
 
-1. What decision or implementation does this document enable?
-2. Would an existing document be a better home?
-3. Will this information remain useful after the immediate task?
-4. Who is best positioned to author it?
-5. Does it need external research?
-6. Can it remain concise?
+1. What decision or implementation does it enable?
+2. Would an existing document be a clearer home?
+3. Will it remain useful after the immediate task?
+4. Who is best positioned to author and maintain it?
+5. Does it need external research or implementation inspection?
+6. Can it remain concise and explicit about status?
+7. What canonical document supersedes it if they conflict?
+8. How will it be validated against code or a reference investigation?
 
 If those questions do not produce a good reason for the document to exist, do not create it yet.
