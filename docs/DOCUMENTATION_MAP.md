@@ -62,7 +62,7 @@ Defines the shared vocabulary and relationships between concepts such as:
 
 Case, EvidenceArtifact, Source, Capture, Entity, Observation, Claim, Lead, Question, Hypothesis, Relationship, Finding, ResearchRun, ToolInvocation, and ResearchTask.
 
-Status: High priority.
+Status: Defined; refine before the associated implementation is difficult to change.
 
 ## EVIDENCE_AND_PROVENANCE.md
 
@@ -86,7 +86,7 @@ Status: Research-backed; high priority before substantial autonomy.
 
 Defines how Sourcery plans, executes, evaluates, continues, pauses, resumes, and records autonomous investigations.
 
-Status: High priority.
+Status: Defined; refine alongside the action-and-permission model before broad OSINT autonomy.
 
 ## AGENT_ACTION_AND_PERMISSION_MODEL.md
 
@@ -114,7 +114,7 @@ Status: Update when v2 architecture is settled.
 
 Defines the main product surfaces, navigation model, progressive disclosure strategy, and relationship between Cases, research, evidence, Corkboard, Findings, agents, and sources.
 
-Status: High priority before substantial UI redevelopment.
+Status: Defined; refine before substantial UI redevelopment.
 
 ---
 
@@ -139,6 +139,8 @@ Defines entities, mentions, aliases, identity confidence, merges, splits, relati
 ## RESEARCH_MEMORY.md
 
 Defines what Sourcery remembers across investigations, including prior searches, investigated questions, leads, failed hypotheses, Findings, corrections, and research runs.
+
+Status: Defined; refine before the ledger and retrieval projections become difficult to change.
 
 ## RESEARCH_PLANNING_AND_STOPPING.md
 
@@ -213,6 +215,8 @@ Tracks what Sourcery currently supports, what is experimental, what is planned, 
 Defines representative Cases used to evaluate Sourcery.
 
 These should cover small clean investigations, large messy corpora, scanned material, live OSINT research, contradictory evidence, entity-resolution ambiguity, and autonomous research.
+
+Status: Defined; expand fixtures as real failures and capabilities emerge.
 
 ## ARCHITECTURE_DECISION_RECORDS/
 

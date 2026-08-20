@@ -198,7 +198,15 @@ Sophistication should emerge from what the system can accomplish and how natural
 
 ---
 
-## 15. Compute Is Opportunistic and Polite
+## 15. The Tractor Principle
+
+Sourcery is a tractor, not a race car. Its investigative engine optimizes for correctness, resilience, completeness, provenance, and resumability over raw speed. It should patiently continue until it reaches a supportable result, a meaningful stopping condition, or a genuine need for human judgment.
+
+Interactive use must still feel responsive. Sourcery should show current evidence, useful partial progress, and honest limitations while long-running acquisition, processing, and research continue durably in the background. It must never trade away investigative integrity merely to appear fast.
+
+---
+
+## 16. Compute Is Opportunistic and Polite
 
 Sourcery may use spare resources aggressively.
 
@@ -214,7 +222,7 @@ Idle compute is an opportunity, not an entitlement.
 
 ---
 
-## 16. Exploration Should Be Fun
+## 17. Exploration Should Be Fun
 
 Investigation is naturally driven by curiosity.
 
@@ -226,7 +234,7 @@ Rigor and delight are not opposites.
 
 ---
 
-## 17. Avoid Sensationalism by Design
+## 18. Avoid Sensationalism by Design
 
 Interesting does not mean incriminating.
 
@@ -240,7 +248,7 @@ The system should help investigators become more precise as evidence becomes mor
 
 ---
 
-## 18. Humans Own Consequential Conclusions
+## 19. Humans Own Consequential Conclusions
 
 Agents may search, extract, correlate, propose, challenge, summarize, and investigate.
 
