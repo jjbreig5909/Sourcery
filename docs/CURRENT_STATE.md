@@ -2,7 +2,7 @@
 
 **Audit basis:** `docs/PRODUCT_CONSTITUTION.md`, `docs/VISION.md`,
 `docs/ROADMAP.md`, the accepted M1 specification and ADRs, and the checked-out
-implementation on branch `reboot/investigative-system` on 2026-08-20. This is
+implementation on branch `reboot/investigative-system` on 2026-08-21. This is
 an implementation assessment, not a plan or a statement of production health.
 In particular, `sourcery-final-prd.md` is useful design history but is not
 treated as evidence that a feature exists.
@@ -27,8 +27,15 @@ Sections and first-class Threads; Threads hold append-only state history,
 versioned immutable Current Reads, same-Case Page/Finding references, typed
 relations, Resolutions, and Finding contribution lineage. A small Case Brief
 and server-rendered Case/Thread views make that spine usable without replacing
-Lightbox or Corkboard. It is a structured work layer around existing evidence,
-not a replacement for the evidence kernel.
+Lightbox or Corkboard. The M1 browser layer now lets a normal investigator
+start a Thread, append a Current Read, make a genuine Waiting request or resume
+Active work, mark or reopen a Thread, accept a reference-backed Resolution,
+organize Sections and Thread connections, record Finding lineage, and inspect
+the preserved histories. The root page shows Cases with Active or Waiting work;
+the Case Brief remains an orientation surface rather than an administration
+dashboard. These forms are thin clients of the M1 HTTP/service contracts, not
+a second browser rule engine. It is a structured work layer around existing
+evidence, not a replacement for the evidence kernel.
 
 The gap is equally important. The code accepts and processes PDFs, polls one
 Federal Register connector, and exposes bounded corpus operations to an MCP
@@ -174,10 +181,13 @@ Authority Decisions remain deferred.
 
 FastAPI routes in `src/sourcery/web.py` provide `/healthz`, case Pulse and
 coverage JSON, exact Page JSON, whitelisted original Asset delivery, a
-server-rendered Lightbox, a server-rendered Corkboard, and M1 Case Brief / Case
-Thread / Thread-detail pages. `investigation_routes.py` adds scoped Case,
-Section, Thread, Current-Read, relation, state-history, Resolution, reopen,
-and Finding-contribution endpoints. The small mutation API in
+server-rendered Lightbox, a server-rendered Corkboard, a working-Case home, and
+M1 Case Brief / Case-Thread / Thread-detail / Finding-lineage pages.
+`investigation_routes.py` adds scoped Case, Section, Thread, Current-Read,
+relation, state-history, Resolution, reopen, and Finding-contribution
+endpoints. The browser forms call those existing routes, reload their durable
+projection after a write, and leave transition and evidence rules in
+`InvestigationService`. The small mutation API in
 `corkboard_routes.py` continues to handle pinning, layout, hypothesis creation,
 bounded Pull-the-Thread searches, and human acceptance/rejection of edge and
 Finding review proposals.
@@ -316,7 +326,8 @@ aspirations.
   requires a separately named `m1-disposable-*` or `m1-verification-*` Case
   and rejects the Federal Register control Case. See
   `tests/test_m1_investigations.py`, `tests/test_m1_http.py`,
-  `tests/test_m1_verifier.py`, `tests/test_ocr_schema.py`, and
+  `tests/test_m1_browser.py`, `tests/test_m1_verifier.py`,
+  `tests/test_ocr_schema.py`, and
   `tests/test_mcp_server.py`.
 - **Evidence-aware Corkboard.** `corkboard.py` makes new browser/agent
   connections hypotheses, persists positions, bounds Pull-the-Thread, requires
@@ -349,10 +360,10 @@ aspirations.
   `tests/test_mcp_server.py`; `scripts/mcp-smoke.py` is an end-to-end MCP
   transport smoke script.
 
-The repository contains 210 named pytest functions (with parametrization and
-fixtures yielding a larger run count). The 2026-08-20 implementation and
-exit-assurance audit ran the full suite in the project's Linux image against
-an isolated disposable PostgreSQL test database: **285 passed, 1 warning**.
+The repository contains 214 named pytest functions (with parametrization and
+fixtures yielding a larger run count). The 2026-08-21 M1 browser-interaction
+pass ran the full suite in the project's Linux image against an isolated
+disposable PostgreSQL test database: **289 passed, 1 warning**.
 It includes concurrent reciprocal hierarchy updates through independent
 connections, populated-0010 migration/downgrade assurance, the Federal
 Register Case-to-Lightbox flow, and a read-only default control-Case verifier.
@@ -480,13 +491,14 @@ deployed production service has been exercised.
 
 ### Experience and safety
 
-- **The server-rendered UI is intentionally narrow.** M1 adds a Case Brief,
-  Case Thread list, and Thread detail beside the credible Corkboard and
-  Lightbox proof surfaces, but there is still no full investigation home,
-  timeline, Sources/Artifacts view, research activity/task queue, question
-  management, global navigation, responsive complex workflows, or generalized
-  search. The reload-after-write JavaScript is appropriate for v1, but will
-  constrain a richer agent/human collaborative shell.
+- **The server-rendered UI is intentionally narrow.** M1 now adds a working-
+  Case home, Case Brief, Case Thread list/creation surface, Thread detail, and
+  Finding-lineage view beside the credible Corkboard and Lightbox proof
+  surfaces, but there is still no timeline, Sources/Artifacts view, research
+  activity/task queue, question management, generalized navigation, responsive
+  complex workflows, or generalized search. The reload-after-write JavaScript
+  is appropriate for M1, but will constrain a richer agent/human collaborative
+  shell.
 - **Lightbox is PDF-only.** It has no evidence-region coordinates, image/audio/
   video/data viewer, HTML-snapshot display, annotation, multi-artifact compare,
   or side-by-side revision view.
@@ -526,7 +538,7 @@ deployed production service has been exercised.
 | OSINT integration | **NEW** | No generic connector/tool system or invocation provenance exists. |
 | Research memory | **NEW** | Existing receipts are fragments, not the durable investigation-memory model in the Vision. |
 | Distributed compute | **NEW** | Current job leasing is a prerequisite, not a worker pool or cooperative compute system. |
-| Application shell | **EXTEND** | M1 adds a compact Case Brief and Thread surfaces beside Lightbox/Corkboard, but no full investigation shell or progressive-disclosure navigation exists. |
+| Application shell | **EXTEND** | M1 adds a compact working-Case home, Case Brief, Thread surfaces, and progressive-disclosure controls beside Lightbox/Corkboard, but no full investigation shell or generalized navigation exists. |
 | Agent UX | **REFACTOR** | M1 adds structural investigation tools, but MCP remains procedural and needs intent/task-oriented delegation without losing bounded reads. |
 | Safety model | **EXTEND** | Keep host policy/untrusted-content/review gates; add consequence-graded authorization, data policy, and tool governance. |
 | Tests | **KEEP** | Tests already enforce integrity and epistemic boundaries; expand fixtures/contracts alongside the new models. |

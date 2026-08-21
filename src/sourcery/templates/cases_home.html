@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cases · Sourcery</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/investigation.css') }}">
+</head>
+<body>
+  <header class="case-rail">
+    <div class="case-rail__inner">
+      <a class="wordmark" href="/">Sourcery · Investigation file</a>
+      <a href="/cases/new">Start a Case →</a>
+    </div>
+  </header>
+  <main class="case-shell case-home">
+    <header class="thread-header">
+      <p class="eyebrow">Case workbench</p>
+      <h1>Cases currently being worked.</h1>
+      <p class="inquiry">A Case appears here when it has an Active Thread or a genuine Waiting request. Resolved and dormant files stay available through their direct links without competing for attention.</p>
+    </header>
+    <section class="panel" aria-labelledby="working-cases-heading">
+      <header class="panel__heading"><h2 id="working-cases-heading">In progress</h2><p>Active inquiry and decisions that need you</p></header>
+      <div class="panel__body case-list">
+        {% for case in working_cases %}
+          <article class="case-row">
+            <div>
+              <p class="eyebrow">Case</p>
+              <h2><a href="/cases/{{ case.id }}">{{ case.title }}</a></h2>
+              {% if case.purpose %}<p>{{ case.purpose }}</p>{% endif %}
+            </div>
+            <div class="case-row__signals">
+              {% if case.active_threads %}<p><strong>{{ case.active_threads|length }}</strong> Active</p>{% endif %}
+              {% if case.needs_you %}<p class="case-row__waiting"><strong>{{ case.needs_you|length }}</strong> Waiting for you</p>{% endif %}
+              <a href="/cases/{{ case.id }}/threads">Open Threads →</a>
+            </div>
+          </article>
+        {% else %}
+          <p class="empty">No Case currently has an Active or Waiting Thread. Start a Case, then add the first question worth following.</p>
+        {% endfor %}
+      </div>
+    </section>
+  </main>
+</body>
+</html>

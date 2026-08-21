@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="{{ url_for('static', path='/investigation.css') }}">
 </head>
 <body>
-  <header class="case-rail"><div class="case-rail__inner"><a class="wordmark" href="/cases/{{ thread.case_id }}">Sourcery · Case</a><a href="/cases/{{ thread.case_id }}/threads">Threads lens →</a></div></header>
+  <header class="case-rail"><div class="case-rail__inner"><a class="wordmark" href="/cases/{{ thread.case_id }}">Sourcery · {{ case.title }}</a><a href="/cases/{{ thread.case_id }}/threads">Threads lens →</a></div></header>
   <main class="case-shell">
     <header class="thread-header"><p class="eyebrow">Thread · <span class="state-chip {{ thread.state }}">{{ thread.state }}</span></p><h1>{{ thread.title or thread.inquiry }}</h1><p class="inquiry">{{ thread.inquiry }}</p></header>
     <div class="thread-detail-grid">
@@ -19,19 +19,138 @@
             {% if thread.current_read.uncertainty_summary %}<p><strong>Limit:</strong> {{ thread.current_read.uncertainty_summary }}</p>{% endif %}
             {% if thread.current_read.next_move %}<p><strong>Useful next move:</strong> {{ thread.current_read.next_move }}</p>{% endif %}
             <ul class="reference-list">
-              {% for ref in thread.current_read.references %}<li>{% if ref.target_type == 'page' %}<a class="evidence-link" href="{{ ref.lightbox_url }}">Open {{ ref.document_title }} · page {{ ref.source_label }}</a>{% else %}<a class="evidence-link" href="/api/findings/{{ ref.finding_id }}/contributions">Open linked Finding</a>{% endif %}<span>{{ ref.note }}</span></li>{% endfor %}
+              {% for ref in thread.current_read.references %}<li>{% if ref.target_type == 'page' %}<a class="evidence-link" href="{{ ref.lightbox_url }}">Open {{ ref.document_title }} · page {{ ref.source_label }}</a>{% else %}<a class="evidence-link" href="/findings/{{ ref.finding_id }}/lineage">Open linked Finding</a>{% endif %}<span>{{ ref.note }}</span></li>{% endfor %}
             </ul>
           {% else %}<h2>No Current Read yet</h2><p>Record a concise assessment when the Thread has enough durable context to make the next move clear.</p>{% endif %}
         </section>
+
+        <section class="action-shelf action-shelf--thread" aria-labelledby="continue-thread-heading">
+          <div class="action-shelf__heading">
+            <p class="eyebrow">Next deliberate action</p>
+            <h2 id="continue-thread-heading">Continue this Thread</h2>
+            <p>Each control records a durable M1 change through the investigation service. The history stays visible below.</p>
+          </div>
+
+          {% if thread.state in ['active', 'waiting'] %}
+          <details class="action-disclosure" {% if not thread.current_read %}open{% endif %}>
+            <summary>Record a new Current Read</summary>
+            <form class="action-form" data-investigation-form="current-read" data-endpoint="/api/threads/{{ thread.id }}/current-reads">
+              <input name="expected_revision_number" type="hidden" value="{{ thread.current_read.revision_number if thread.current_read else 0 }}">
+              <label>What does this Thread currently say?<textarea name="assessment" maxlength="4000" required rows="4" placeholder="A concise present assessment."></textarea></label>
+              <div class="form-grid">
+                <label>Material limit <span class="optional">optional</span><textarea name="uncertainty_summary" maxlength="4000" rows="2" placeholder="What meaningfully qualifies this read?"></textarea></label>
+                <label>Useful next move <span class="optional">optional</span><textarea name="next_move" maxlength="4000" rows="2" placeholder="What is worth doing next?"></textarea></label>
+              </div>
+              <div class="form-grid">
+                <label>Why did this change?<input name="change_reason" maxlength="4000" required placeholder="For example: reviewed newly added source material"></label>
+                <label>Recorded by<input name="authoring_actor" maxlength="200" required value="investigator"></label>
+              </div>
+              <details class="advanced-controls">
+                <summary>Add one exact reference <span class="optional">optional, needed before Resolution</span></summary>
+                <p class="form-guidance">Use one exact existing Page or Finding ID if you have it. This keeps M1 honest without turning the Thread into a search or evidence-picker workspace.</p>
+                <div class="form-grid">
+                  <label>Page ID <span class="optional">advanced</span><input name="page_id" maxlength="64" placeholder="page_…"></label>
+                  <label>Finding ID <span class="optional">advanced</span><input name="finding_id" maxlength="64" placeholder="finding_…"></label>
+                </div>
+                <label>Why it matters<input name="reference_note" maxlength="4000" placeholder="A concise note about this exact reference"></label>
+              </details>
+              <div class="form-actions"><button class="primary-action" type="submit">Save Current Read</button><p class="form-status" data-form-status role="status" aria-live="polite"></p></div>
+            </form>
+          </details>
+          {% endif %}
+
+          {% if thread.state == 'active' %}
+          <details class="action-disclosure">
+            <summary>Ask for a genuine Waiting decision</summary>
+            <form class="action-form" data-investigation-form="state-change" data-endpoint="/api/threads/{{ thread.id }}/state-changes">
+              <input name="expected_state" type="hidden" value="active"><input name="new_state" type="hidden" value="waiting">
+              <label>What do you need from the investigator?<textarea name="requested_input" maxlength="4000" required rows="2" placeholder="The exact decision, access, material, or clarification needed."></textarea></label>
+              <div class="form-grid">
+                <label>Why it matters<textarea name="reason" maxlength="4000" required rows="2" placeholder="Why useful work cannot continue without it."></textarea></label>
+                <label>If it is declined<textarea name="decline_consequence" maxlength="4000" required rows="2" placeholder="What remains unresolved or stops here."></textarea></label>
+              </div>
+              <div class="form-grid">
+                <label>Recommendation <span class="optional">optional</span><input name="recommendation" maxlength="4000" placeholder="A suggested choice, if there is one"></label>
+                <label>Recorded by<input name="actor" maxlength="200" required value="investigator"></label>
+              </div>
+              <div class="form-actions"><button type="submit">Set Waiting request</button><p class="form-status" data-form-status role="status" aria-live="polite"></p></div>
+            </form>
+          </details>
+          {% endif %}
+
+          {% if thread.state == 'waiting' %}
+            {% set latest_change = thread.state_history[-1] if thread.state_history else none %}
+            {% if latest_change %}<section class="waiting-note"><p class="eyebrow">Waiting for a specific input</p><h3>{{ latest_change.requested_input }}</h3><p><strong>Why it matters:</strong> {{ latest_change.reason }}</p><p><strong>If declined:</strong> {{ latest_change.decline_consequence }}</p>{% if latest_change.recommendation %}<p><strong>Recommendation:</strong> {{ latest_change.recommendation }}</p>{% endif %}</section>{% endif %}
+            <details class="action-disclosure" open>
+              <summary>Resume Active work</summary>
+              <form class="action-form action-form--compact" data-investigation-form="state-change" data-endpoint="/api/threads/{{ thread.id }}/state-changes">
+                <input name="expected_state" type="hidden" value="waiting"><input name="new_state" type="hidden" value="active">
+                <div class="form-grid"><label>Why can work resume?<input name="reason" maxlength="4000" required placeholder="Record the supplied decision or material."></label><label>Recorded by<input name="actor" maxlength="200" required value="investigator"></label></div>
+                <div class="form-actions"><button class="primary-action" type="submit">Resume Thread</button><p class="form-status" data-form-status role="status" aria-live="polite"></p></div>
+              </form>
+            </details>
+          {% endif %}
+
+          {% if thread.state in ['active', 'waiting'] and thread.current_read and thread.current_read.references %}
+          <details class="action-disclosure">
+            <summary>Accept a Resolution</summary>
+            <form class="action-form" data-investigation-form="resolution" data-endpoint="/api/threads/{{ thread.id }}/resolutions">
+              <input name="expected_state" type="hidden" value="{{ thread.state }}"><input name="basis_current_read_id" type="hidden" value="{{ thread.current_read.id }}">
+              {% if thread.resolutions %}<input name="supersedes_resolution_id" type="hidden" value="{{ thread.resolutions[0].id }}"><p class="form-guidance">This will supersede Resolution revision {{ thread.resolutions[0].revision_number }} while preserving it in history.</p><label>Why does this replace the earlier Resolution?<input name="supersession_reason" maxlength="4000" required placeholder="What changed in the newer Current Read?"></label>{% endif %}
+              <label>What did this Thread establish or bound?<textarea name="statement" maxlength="4000" required rows="3" placeholder="A concise, evidence-backed answer."></textarea></label>
+              <div class="form-grid"><label>What remains uncertain? <span class="optional">optional</span><textarea name="remaining_uncertainty" maxlength="4000" rows="2"></textarea></label><label>Why stop here?<textarea name="stop_reason" maxlength="4000" required rows="2" placeholder="Why more work is not useful under this bounded question."></textarea></label></div>
+              <label>Accepted by<input name="accepted_by" maxlength="200" required value="investigator"></label>
+              <p class="form-guidance">M1 records direct human attribution here; it does not claim authenticated authority.</p>
+              <div class="form-actions"><button class="primary-action" type="submit">Accept Resolution</button><p class="form-status" data-form-status role="status" aria-live="polite"></p></div>
+            </form>
+          </details>
+          {% elif thread.state in ['active', 'waiting'] and thread.current_read %}
+            <p class="action-shelf__note">A Resolution needs at least one exact Page or Finding reference on the latest Current Read. Add one above when it is available.</p>
+          {% endif %}
+
+          {% if thread.state in ['active', 'waiting'] %}
+          <details class="action-disclosure action-disclosure--caution">
+            <summary>Mark this Thread Dead</summary>
+            <form class="action-form action-form--compact" data-investigation-form="state-change" data-endpoint="/api/threads/{{ thread.id }}/state-changes">
+              <input name="expected_state" type="hidden" value="{{ thread.state }}"><input name="new_state" type="hidden" value="dead">
+              <p class="form-guidance">Use this only when the line is not worth pursuing under the present evidence or scope. It can be reopened later without erasing its history.</p>
+              <div class="form-grid"><label>Concise reason<input name="reason" maxlength="4000" required placeholder="Why this line is not worth pursuing now."></label><label>Recorded by<input name="actor" maxlength="200" required value="investigator"></label></div>
+              <div class="form-actions"><button class="caution-action" type="submit">Mark Thread Dead</button><p class="form-status" data-form-status role="status" aria-live="polite"></p></div>
+            </form>
+          </details>
+          {% endif %}
+
+          {% if thread.state in ['resolved', 'dead'] %}
+          <details class="action-disclosure" open>
+            <summary>Reopen this Thread</summary>
+            <form class="action-form action-form--compact" data-investigation-form="reopen" data-endpoint="/api/threads/{{ thread.id }}/reopenings">
+              <input name="expected_state" type="hidden" value="{{ thread.state }}">
+              <p class="form-guidance">Reopening preserves every Current Read, state change, and Resolution. Record the new material or changed prospect that warrants another look.</p>
+              <div class="form-grid"><label>Why reopen?<input name="reason" maxlength="4000" required placeholder="What changed?"></label><label>Recorded by<input name="actor" maxlength="200" required value="investigator"></label></div>
+              <div class="form-actions"><button class="primary-action" type="submit">Reopen Thread</button><p class="form-status" data-form-status role="status" aria-live="polite"></p></div>
+            </form>
+          </details>
+          {% endif %}
+        </section>
+
         {% if thread.current_resolution %}<section class="resolution"><p class="eyebrow">Accepted Resolution · revision {{ thread.current_resolution.revision_number }}</p><h2>{{ thread.current_resolution.statement }}</h2>{% if thread.current_resolution.remaining_uncertainty %}<p><strong>Still uncertain:</strong> {{ thread.current_resolution.remaining_uncertainty }}</p>{% endif %}<p><strong>Why work stopped:</strong> {{ thread.current_resolution.stop_reason }}</p><p class="legacy-label">Attributed to {{ thread.current_resolution.accepted_by }} · not authenticated authority in M1</p></section>{% endif %}
       </div>
       <aside>
-        <section class="panel"><header class="panel__heading"><h2>Connections</h2></header><div class="panel__body"><ul class="compact-list">{% for relation in thread.outgoing_relations %}<li><p>{{ relation.relation_type|replace('_', ' ') }} → <a href="/threads/{{ relation.target_thread_id }}">connected Thread</a></p></li>{% endfor %}{% for relation in thread.incoming_relations %}<li><p>← {{ relation.relation_type|replace('_', ' ') }} from <a href="/threads/{{ relation.source_thread_id }}">connected Thread</a></p></li>{% endfor %}{% for child in thread.children %}<li><p>Child Thread · <a href="/threads/{{ child.id }}">{{ child.title or child.inquiry }}</a></p></li>{% endfor %}{% if not thread.outgoing_relations and not thread.incoming_relations and not thread.children %}<li><p class="empty">No related or child Threads recorded.</p></li>{% endif %}</ul></div></section>
-        <details><summary>State history</summary><ol class="history-list">{% for change in thread.state_history %}<li>{{ change.prior_state or 'created' }} → {{ change.new_state }} · {{ change.reason }}</li>{% endfor %}</ol></details>
-        <details><summary>Prior Current Reads</summary><ol class="history-list">{% for read in thread.current_reads %}<li>Revision {{ read.revision_number }} · {{ read.change_reason }}</li>{% endfor %}</ol></details>
-        <details><summary>Resolution history</summary><ol class="history-list">{% for resolution in thread.resolutions %}<li>Revision {{ resolution.revision_number }} · {{ resolution.statement }}</li>{% endfor %}</ol></details>
+        <section class="panel"><header class="panel__heading"><h2>Connections</h2></header><div class="panel__body"><ul class="compact-list">{% for relation in thread.outgoing_relations %}<li><p>{{ relation.relation_type|replace('_', ' ') }} → <a href="/threads/{{ relation.target_thread_id }}">connected Thread</a>{% if relation.retired_at %} <span class="legacy-label">retired</span>{% endif %}</p><p>{{ relation.rationale }}</p></li>{% endfor %}{% for relation in thread.incoming_relations %}<li><p>← {{ relation.relation_type|replace('_', ' ') }} from <a href="/threads/{{ relation.source_thread_id }}">connected Thread</a>{% if relation.retired_at %} <span class="legacy-label">retired</span>{% endif %}</p><p>{{ relation.rationale }}</p></li>{% endfor %}{% for child in thread.children %}<li><p>Child Thread · <a href="/threads/{{ child.id }}">{{ child.title or child.inquiry }}</a></p></li>{% endfor %}{% if not thread.outgoing_relations and not thread.incoming_relations and not thread.children %}<li><p class="empty">No related or child Threads recorded.</p></li>{% endif %}</ul></div></section>
+
+        <details class="action-disclosure"><summary>Organize this Thread</summary><form class="action-form action-form--compact" data-investigation-form="thread-organize" data-method="PATCH" data-endpoint="/api/threads/{{ thread.id }}"><div class="form-grid"><label>Section<select name="section_id"><option value="">No Section</option>{% for section in sections %}<option value="{{ section.id }}" {% if thread.section_id == section.id %}selected{% endif %}>{{ section.title }}</option>{% endfor %}</select></label><label>Parent Thread<select name="parent_thread_id"><option value="">No parent Thread</option>{% for candidate in threads %}{% if candidate.id != thread.id %}<option value="{{ candidate.id }}" {% if thread.parent_thread_id == candidate.id %}selected{% endif %}>{{ candidate.title or candidate.inquiry }}</option>{% endif %}{% endfor %}</select></label></div><label>Display order<input name="display_order" type="number" min="0" value="{{ thread.display_order }}"></label><div class="form-actions"><button type="submit">Save organization</button><p class="form-status" data-form-status role="status" aria-live="polite"></p></div></form></details>
+
+        <details class="action-disclosure"><summary>Connect another Thread</summary><form class="action-form action-form--compact" data-investigation-form="relation-create" data-endpoint="/api/threads/{{ thread.id }}/relations"><label>Related Thread<select name="target_thread_id" required><option value="">Choose a Thread</option>{% for candidate in threads %}{% if candidate.id != thread.id %}<option value="{{ candidate.id }}">{{ candidate.title or candidate.inquiry }}</option>{% endif %}{% endfor %}</select></label><div class="form-grid"><label>Connection<select name="relation_type"><option value="depends_on">depends on</option><option value="contradicts">contradicts</option><option value="shares_evidence">shares evidence</option><option value="continuation_of">continues</option><option value="contributes_to">contributes to</option></select></label><label>Recorded by<input name="actor" maxlength="200" required value="investigator"></label></div><label>Why is this useful?<textarea name="rationale" maxlength="4000" required rows="2" placeholder="A navigational reason, not a proof claim."></textarea></label><div class="form-actions"><button type="submit">Record connection</button><p class="form-status" data-form-status role="status" aria-live="polite"></p></div></form></details>
+
+        <details class="action-disclosure"><summary>Record Finding contribution</summary><form class="action-form action-form--compact" data-investigation-form="finding-contribution" data-endpoint="/api/findings/{finding_id}/contributions"><input name="thread_id" type="hidden" value="{{ thread.id }}"><p class="form-guidance">Use this only when an existing Finding genuinely drew on this Thread. Finding IDs stay an advanced M1 input rather than implying a new evidence picker.</p><label>Finding ID <span class="optional">advanced</span><input name="finding_id" maxlength="64" required placeholder="finding_…"></label><div class="form-grid"><label>Resolution <span class="optional">optional</span><select name="resolution_id"><option value="">Thread contribution, no specific Resolution</option>{% for resolution in thread.resolutions %}<option value="{{ resolution.id }}">Resolution revision {{ resolution.revision_number }}</option>{% endfor %}</select></label><label>Recorded by<input name="created_by" maxlength="200" required value="investigator"></label></div><label>How did this Thread contribute?<textarea name="contribution_note" maxlength="4000" required rows="2" placeholder="A concise lineage note."></textarea></label><input name="display_order" type="hidden" value="0"><div class="form-actions"><button type="submit">Record contribution</button><p class="form-status" data-form-status role="status" aria-live="polite"></p></div></form></details>
+
+        <details><summary>State history</summary><ol class="history-list">{% for change in thread.state_history %}<li><strong>{{ change.prior_state or 'created' }} → {{ change.new_state }}</strong> · {{ change.reason }}<span class="history-meta">Recorded by {{ change.actor }}{% if change.requested_input %} · Needed: {{ change.requested_input }}{% endif %}{% if change.decline_consequence %} · If declined: {{ change.decline_consequence }}{% endif %}{% if change.recommendation %} · Recommendation: {{ change.recommendation }}{% endif %}</span></li>{% endfor %}</ol></details>
+        <details><summary>Current Read history</summary><ol class="history-list">{% for read in thread.current_reads %}<li><strong>Revision {{ read.revision_number }}</strong> · {{ read.change_reason }}<p>{{ read.assessment }}</p>{% if read.uncertainty_summary %}<p>Limit: {{ read.uncertainty_summary }}</p>{% endif %}{% if read.next_move %}<p>Next: {{ read.next_move }}</p>{% endif %}{% for ref in read.references %}<p>{% if ref.target_type == 'page' %}<a href="{{ ref.lightbox_url }}">{{ ref.document_title }} · page {{ ref.source_label }}</a>{% else %}<a href="/findings/{{ ref.finding_id }}/lineage">Linked Finding</a>{% endif %} · {{ ref.note }}</p>{% endfor %}</li>{% else %}<li>No Current Reads yet.</li>{% endfor %}</ol></details>
+        <details><summary>Resolution history</summary><ol class="history-list">{% for resolution in thread.resolutions %}<li><strong>Revision {{ resolution.revision_number }}</strong> · {{ resolution.statement }}<p>Stopped because: {{ resolution.stop_reason }}</p>{% if resolution.remaining_uncertainty %}<p>Still uncertain: {{ resolution.remaining_uncertainty }}</p>{% endif %}{% if resolution.supersedes_resolution_id %}<p>Supersedes an earlier Resolution: {{ resolution.supersession_reason }}</p>{% endif %}</li>{% else %}<li>No accepted Resolution yet.</li>{% endfor %}</ol></details>
+        <details><summary>Finding contribution lineage</summary><ol class="history-list">{% for contribution in thread.finding_contributions %}<li><a href="/findings/{{ contribution.finding_id }}/lineage">Finding contribution</a>{% if contribution.resolution_revision_number %} · Resolution revision {{ contribution.resolution_revision_number }}{% endif %}<p>{{ contribution.contribution_note }}</p></li>{% else %}<li>No existing Finding contribution is linked to this Thread.</li>{% endfor %}</ol></details>
       </aside>
     </div>
   </main>
+  <script defer src="{{ url_for('static', path='/investigation.js') }}"></script>
 </body>
 </html>

@@ -123,6 +123,28 @@ def create_app(
         except InvestigationNotFoundError as error:
             raise HTTPException(status_code=404, detail=error.args[0]) from error
 
+    @application.get("/")
+    def cases_home(request: Request):
+        if investigation_service is None:
+            raise HTTPException(status_code=404, detail="Investigation Spine is not configured")
+        working_cases = []
+        for case in investigation_service.list_cases(limit=50):
+            brief = investigation_service.get_case_brief(case["id"])
+            if not brief["most_active_threads"] and not brief["needs_you"]:
+                continue
+            working_cases.append(
+                {
+                    **case,
+                    "active_threads": brief["most_active_threads"],
+                    "needs_you": brief["needs_you"],
+                }
+            )
+        return templates.TemplateResponse(
+            request=request,
+            name="cases_home.html",
+            context={"working_cases": working_cases},
+        )
+
     @application.get("/cases/new")
     def new_case(request: Request):
         if investigation_service is None:
@@ -163,10 +185,27 @@ def create_app(
         if investigation_service is None:
             raise HTTPException(status_code=404, detail="Threads are not configured")
         thread = _investigation_or_404(lambda: investigation_service.get_thread(thread_id))
+        case = _investigation_or_404(lambda: investigation_service.get_case(thread["case_id"]))
+        threads = _investigation_or_404(lambda: investigation_service.list_threads(thread["case_id"], limit=200))
+        sections = _investigation_or_404(lambda: investigation_service.list_sections(thread["case_id"]))
         return templates.TemplateResponse(
             request=request,
             name="thread_detail.html",
-            context={"thread": thread},
+            context={"thread": thread, "case": case, "threads": threads, "sections": sections},
+        )
+
+    @application.get("/findings/{finding_id}/lineage")
+    def finding_lineage(request: Request, finding_id: str):
+        if investigation_service is None:
+            raise HTTPException(status_code=404, detail="Finding lineage is not configured")
+        lineage = _investigation_or_404(
+            lambda: investigation_service.get_finding_contributions(finding_id, include_withdrawn=True)
+        )
+        case = _investigation_or_404(lambda: investigation_service.get_case(lineage["finding"]["case_id"]))
+        return templates.TemplateResponse(
+            request=request,
+            name="finding_lineage.html",
+            context={"case": case, "lineage": lineage},
         )
 
     return application

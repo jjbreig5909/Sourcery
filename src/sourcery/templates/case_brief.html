@@ -9,7 +9,7 @@
 <body>
   <header class="case-rail">
     <div class="case-rail__inner">
-      <a class="wordmark" href="/cases/new">Sourcery · Investigation file</a>
+      <a class="wordmark" href="/">Sourcery · Investigation file</a>
       <a href="/cases/{{ brief.case.id }}/threads">Open Threads lens →</a>
     </div>
   </header>
@@ -20,6 +20,7 @@
       {% if brief.case.purpose %}<p>{{ brief.case.purpose }}</p>{% else %}<p>This Case is ready for an inquiry. Add a Thread when there is a line worth following.</p>{% endif %}
       <nav class="case-file__nav" aria-label="Case navigation">
         <a href="/cases/{{ brief.case.id }}/threads">Threads</a>
+        <a href="/cases/{{ brief.case.id }}/threads#new-thread">Start a Thread</a>
         {% for board in corkboards %}<a href="/corkboard/{{ board.id }}">{{ board.name }} Corkboard</a>{% endfor %}
       </nav>
     </section>
@@ -37,7 +38,7 @@
                 {% if thread.current_read.uncertainty_summary %}<p class="muted">Limit: {{ thread.current_read.uncertainty_summary }}</p>{% endif %}
                 {% if thread.current_read.references %}<ul class="read-card__refs">
                   {% for ref in thread.current_read.references %}
-                    {% if ref.target_type == 'page' %}<li><a href="{{ ref.lightbox_url }}">{{ ref.document_title }} · page {{ ref.source_label }}</a></li>{% else %}<li><a href="/api/findings/{{ ref.finding_id }}/contributions">Finding: {{ ref.finding.title }}</a></li>{% endif %}
+                    {% if ref.target_type == 'page' %}<li><a href="{{ ref.lightbox_url }}">{{ ref.document_title }} · page {{ ref.source_label }}</a></li>{% else %}<li><a href="/findings/{{ ref.finding_id }}/lineage">Finding: {{ ref.finding.title }}</a></li>{% endif %}
                   {% endfor %}
                 </ul>{% endif %}
               </article>
@@ -55,7 +56,7 @@
               {% for finding in brief.important_findings %}
               <article class="finding-entry">
                 <span class="legacy-label">Legacy status · {{ finding.legacy_status }}</span>
-                <h3><a href="/api/findings/{{ finding.id }}/contributions">{{ finding.title }}</a></h3>
+                <h3><a href="/findings/{{ finding.id }}/lineage">{{ finding.title }}</a></h3>
                 <p>{{ finding.current_assessment }}</p>
                 {% for contribution in finding.contributions %}<p><a href="/threads/{{ contribution.thread_id }}">{{ contribution.thread_title or 'Contributing Thread' }}</a> · {{ contribution.contribution_note }}</p>{% endfor %}
               </article>

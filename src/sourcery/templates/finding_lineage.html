@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ lineage.finding.title }} · Finding lineage · Sourcery</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/investigation.css') }}">
+</head>
+<body>
+  <header class="case-rail"><div class="case-rail__inner"><a class="wordmark" href="/cases/{{ case.id }}">Sourcery · {{ case.title }}</a><a href="/cases/{{ case.id }}/threads">Threads lens →</a></div></header>
+  <main class="case-shell">
+    <header class="thread-header"><p class="eyebrow">Finding lineage · <span class="legacy-label">legacy status · {{ lineage.finding.legacy_status }}</span></p><h1>{{ lineage.finding.title }}</h1><p class="inquiry">{{ lineage.finding.current_assessment }}</p></header>
+    <section class="panel" aria-labelledby="lineage-heading">
+      <header class="panel__heading"><h2 id="lineage-heading">Contributing Thread history</h2><p>Structured M1 lineage beside the canonical Finding Markdown</p></header>
+      <div class="panel__body">
+        <p class="form-guidance">This page records which Threads contributed. It does not edit the Finding narrative or claim that the contribution itself is proof.</p>
+        <ol class="history-list finding-lineage-list">
+          {% for contribution in lineage.contributions %}
+          <li>
+            <strong><a href="/threads/{{ contribution.thread_id }}">{{ contribution.thread_title or 'Contributing Thread' }}</a></strong>
+            {% if contribution.resolution_revision_number %} · Resolution revision {{ contribution.resolution_revision_number }}{% endif %}
+            {% if contribution.withdrawn_at %}<span class="legacy-label">withdrawn</span>{% endif %}
+            <p>{{ contribution.contribution_note }}</p>
+            <p class="history-meta">Recorded by {{ contribution.created_by }}{% if contribution.withdrawn_at %} · Withdrawn by {{ contribution.withdrawn_by }}: {{ contribution.withdrawal_reason }}{% endif %}</p>
+          </li>
+          {% else %}<li>No explicit Thread contribution has been recorded for this legacy Finding.</li>{% endfor %}
+        </ol>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

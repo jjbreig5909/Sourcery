@@ -7,11 +7,45 @@
   <link rel="stylesheet" href="{{ url_for('static', path='/investigation.css') }}">
 </head>
 <body>
-  <header class="case-rail"><div class="case-rail__inner"><a class="wordmark" href="/cases/{{ case.id }}">Sourcery · {{ case.title }}</a><a href="/cases/{{ case.id }}">← Case Brief</a></div></header>
+  <header class="case-rail"><div class="case-rail__inner"><a class="wordmark" href="/">Sourcery · {{ case.title }}</a><a href="/cases/{{ case.id }}">← Case Brief</a></div></header>
   <main class="case-shell">
     <header class="thread-header"><p class="eyebrow">Threads lens</p><h1>What are we trying to learn?</h1><p class="inquiry">Hierarchy is an organizational map, not a proof path. Every Thread can use the Case's shared evidence and memory.</p></header>
+
+    <section class="action-shelf" id="new-thread" aria-labelledby="start-thread-heading">
+      <div class="action-shelf__heading">
+        <p class="eyebrow">Continue the investigation</p>
+        <h2 id="start-thread-heading">Start a Thread</h2>
+        <p>Capture the question, discrepancy, or hunch worth following. The Thread begins Active; its Current Read can be recorded when there is something durable to say.</p>
+      </div>
+      <form class="action-form" data-investigation-form="thread-create" data-endpoint="/api/cases/{{ case.id }}/threads" data-success="thread">
+        <div class="form-grid">
+          <label>Short title <span class="optional">optional</span><input name="title" maxlength="300" placeholder="A concise working label"></label>
+          <label>Recorded by<input name="actor" maxlength="200" required value="investigator"></label>
+        </div>
+        <label>What are we trying to learn?<textarea name="inquiry" maxlength="4000" required rows="3" placeholder="Describe the natural-language question or anomaly."></textarea></label>
+        <details class="advanced-controls">
+          <summary>Organize it <span class="optional">optional</span></summary>
+          <div class="form-grid form-grid--after-summary">
+            <label>Section<select name="section_id"><option value="">No Section yet</option>{% for section in sections %}<option value="{{ section.id }}">{{ section.title }}</option>{% endfor %}</select></label>
+            <label>Parent Thread<select name="parent_thread_id"><option value="">No parent Thread</option>{% for parent in threads %}<option value="{{ parent.id }}">{{ parent.title or parent.inquiry }}</option>{% endfor %}</select></label>
+          </div>
+          <label>Display order <span class="optional">optional</span><input name="display_order" type="number" min="0" value="0"></label>
+        </details>
+        <div class="form-actions"><button class="primary-action" type="submit">Open Thread</button><p class="form-status" data-form-status role="status" aria-live="polite"></p></div>
+      </form>
+    </section>
+
     <div class="thread-workspace">
-      <aside class="section-index"><h2>Sections</h2><ul>{% for section in sections %}<li>{{ section.title }}</li>{% else %}<li>No Sections yet. They are optional human organization.</li>{% endfor %}</ul></aside>
+      <aside class="section-index"><h2>Sections</h2><ul>{% for section in sections %}<li>{{ section.title }}</li>{% else %}<li>No Sections yet. They are optional human organization.</li>{% endfor %}</ul>
+        <details class="section-index__create">
+          <summary>Add a Section</summary>
+          <form class="compact-form" data-investigation-form="section-create" data-endpoint="/api/cases/{{ case.id }}/sections">
+            <label>Section title<input name="title" maxlength="300" required placeholder="For example: Open questions"></label>
+            <input name="display_order" type="hidden" value="0">
+            <button type="submit">Add Section</button><p class="form-status" data-form-status role="status" aria-live="polite"></p>
+          </form>
+        </details>
+      </aside>
       <section class="panel" aria-label="Case Threads">
         {% for thread in threads %}
         <article class="thread-row" data-child="{{ 'true' if thread.parent_thread_id else 'false' }}">
@@ -24,5 +58,6 @@
       </section>
     </div>
   </main>
+  <script defer src="{{ url_for('static', path='/investigation.js') }}"></script>
 </body>
 </html>
